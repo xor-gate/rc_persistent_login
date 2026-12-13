@@ -108,6 +108,7 @@ class rc_persistent_login extends rcube_plugin
 		$this->add_hook('startup', array($this, 'startup'));
 		$this->add_hook('authenticate', array($this, 'authenticate'));
 		$this->add_hook('login_after', array($this, 'login_after'));
+		$this->add_hook('login_failed', array($this, 'login_failed'));
 		$this->add_hook('logout_after', array($this, 'logout_after'));
 	}
 
@@ -193,6 +194,16 @@ class rc_persistent_login extends rcube_plugin
 		if (isset($this->original_action) && $this->original_action != 'keep-alive') {
 			$args['action'] = $this->original_action;
 		}
+		return $args;
+	}
+
+	function login_failed($args)
+	{
+		if ($this->roaming_claims !== null) {
+			$this->roaming_claims = null;
+			$this->unset_persistent_cookie();
+		}
+
 		return $args;
 	}
 

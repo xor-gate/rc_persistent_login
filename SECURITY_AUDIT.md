@@ -25,7 +25,7 @@ unchanged.
 | PL-04 | Medium | IP whitelist bypass via spoofed `X-Forwarded-For` | Open |
 | PL-05 | Medium | No absolute lifetime: sliding expiry allows indefinite login | Open |
 | PL-06 | Medium | No server-side revocation of individual tokens | Accepted |
-| PL-07 | Medium | Stale cookie is not removed after a failed IMAP login | Open |
+| PL-07 | Medium | Stale cookie is not removed after a failed IMAP login | Fixed |
 | PL-08 | Low | Cookie not bound to host (`__Host-` prefix), cookie tossing / login CSRF | Open |
 | PL-09 | Low | IMAP `host` from cookie not checked against configured hosts | Open |
 | PL-10 | Low | Cookie removal silently skipped when headers are already sent | Fixed |
@@ -162,16 +162,14 @@ Mitigations remain HTTPS, a dedicated random encryption secret, and a short
 persistent-cookie lifetime. Single-use rotation or individual revocation would
 require server-side state. Neither is provided by roaming.
 
-## PL-07: Stale cookie not cleared after failed login (Medium, Open)
+## PL-07: Stale cookie not cleared after failed login (Medium, Fixed)
 
-The cookie is only cleared when token validation fails. If the token is valid
-but the IMAP login fails (password changed, account locked, wrong host),
-nothing happens: there is no `login_failed` hook. `startup()` then turns every
-GET request into another login attempt with the stale credentials. This can
-trip IMAP/fail2ban lockouts for the user or their IP and adds load.
+Previously, an otherwise valid cookie survived a failed IMAP login. Later
+requests could retry the stale credentials automatically and trigger lockouts.
 
-**Recommendation:** register the `login_failed` hook and call
-`unset_persistent_cookie()` when the attempt came from the cookie.
+**Fix:** the `login_failed` hook expires the persistent cookie if the plugin
+supplied the login credentials from that cookie. Failed form logins do not
+trigger this cleanup.
 
 ## PL-08: Cookie not host-bound / cookie tossing (Low, Open)
 

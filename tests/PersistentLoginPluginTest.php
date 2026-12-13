@@ -68,7 +68,7 @@ class PersistentLoginPluginTest extends TestCase
 	{
 		$plugin = $this->plugin();
 		$this->assertSame(
-			array('template_object_loginform', 'startup', 'authenticate', 'login_after', 'logout_after'),
+			array('template_object_loginform', 'startup', 'authenticate', 'login_after', 'login_failed', 'logout_after'),
 			array_keys($plugin->hooks));
 		$this->assertTrue($plugin->config_loaded);
 	}
@@ -311,6 +311,32 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin = $this->plugin();
 		$this->assertSame(array('action' => 'mail'), $plugin->startup(array('action' => 'mail')));
 		$this->assertSame($this->loginArgs(), $plugin->authenticate($this->loginArgs()));
+	}
+
+	public function testFailedRememberedLoginExpiresCookie(): void
+	{
+		$_COOKIE['_pt'] = $this->jwt()->encode(array(
+			'sub' => 'alice@example.org',
+			'host' => 'imap.example.org',
+			'pwd' => $_SESSION['password'],
+			'exp' => time() + 3600,
+		) + $this->roamingClaims());
+		$plugin = $this->plugin();
+		$auth = $plugin->authenticate($this->loginArgs());
+		$this->assertTrue($auth['valid']);
+		$this->assertSame(array(), rcube_utils::$cookies);
+
+		$args = array('user' => $auth['user'], 'host' => $auth['host']);
+		$this->assertSame($args, ($plugin->hooks['login_failed'])($args));
+		$this->assertCookieRemoved();
+	}
+
+	public function testFailedFormLoginDoesNotExpireCookie(): void
+	{
+		$plugin = $this->plugin();
+		$plugin->authenticate($this->loginArgs());
+		($plugin->hooks['login_failed'])(array());
+		$this->assertSame(array(), rcube_utils::$cookies);
 	}
 
 	public function testLogoutRemovesCookie()
