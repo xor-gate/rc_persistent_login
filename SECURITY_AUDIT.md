@@ -1,10 +1,6 @@
 # Security audit: rc_persistent_login
 
-Information of security audit:
-
-- Performed on original `v5.2.0` codebase migrated to incompatible `v6.x.x` using industry standard JWT
-- Using Github Copilot Claude Opus 5.5 AI model
-- Date: 13 december 2026
+Information of the preformed security audit:
 
 | | |
 |---|---|
