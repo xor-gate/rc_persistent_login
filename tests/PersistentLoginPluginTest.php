@@ -76,7 +76,7 @@ class PersistentLoginPluginTest extends TestCase
 	public function testInitFallsBackToDesKey()
 	{
 		rcmail::get_instance()->config->values['plogin_secret'] = '';
-		rcmail::get_instance()->config->values['des_key'] = 'Zr7kQ2pW9xLm4Tb8Nc1Vd6Yh';
+		rcmail::get_instance()->config->values['des_key'] = self::SECRET;
 		$this->assertNotEmpty($this->plugin()->hooks);
 	}
 

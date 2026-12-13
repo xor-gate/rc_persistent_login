@@ -11,6 +11,17 @@ access has been removed and JWT mechanism has been replaced by the original impl
 Optionally the JWT can contain the current IP address for extra enhanced security. This will
 not work when roaming using cellular networking.
 
+Roaming (switching from IP and network, e.g 5G, WiFi, Ethernet) is supported through adding the following JWT claims:
+- `roam_ipcurrent`: Internet Protocol (IP) current session address (loaded via `REMOTE_ADDR`)
+- `roam_ipprevious`: Internet Protocol (IP) previous session address
+- `roam_ua_hash`: Browser User Agent SHA256 hash
+- `roam_rtok`: Roaming session refresh token (32byte crypto random data encoded as hex string)
+
+No-server state of roaming session refreshing: This allows replay attacks. The session is only
+refreshed when the IP address rotates.
+
+The JWT based HTTP session cookie is encrypted (using JWT algorithm ID `A256GCM`) to prevent token information disclosure (see TODO).
+
 NOTE(JEJA): Use roundcube secret/encryption facility...
 
 For security auditing follow at least the rules from the following websites:

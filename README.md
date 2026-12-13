@@ -180,6 +180,10 @@ PACKAGIST_USERNAME=<user> PACKAGIST_API_TOKEN=<token> make packagist-update
 
 See [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for the security review.
 
+## Docs
+
+- <https://auth0.com/resources/ebooks/jwt-handbook>
+
 # TODO and Considerations
 
 - Web application firewall (WAF)

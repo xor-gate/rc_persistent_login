@@ -34,7 +34,7 @@ validate: ## Validate composer.json (strict)
 	$(COMPOSER) validate --strict --no-check-all --no-check-lock
 
 test: vendor/autoload.php ## Run the PHPUnit test suite
-	vendor/bin/phpunit
+	vendor/bin/phpunit --debug
 
 audit: vendor/autoload.php ## Check dependencies for known vulnerabilities
 	$(COMPOSER) audit

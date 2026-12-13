@@ -23,7 +23,7 @@ class persistent_login_jwt
 	const IV_LEN = 12;
 	const TAG_LEN = 16;
 	const KEY_LEN = 32;
-	const MIN_SECRET_LEN = 24;
+	const MIN_SECRET_LEN = 32;
 	const MAX_TOKEN_LEN = 4096;
 	const HKDF_INFO = 'rc_persistent_login jwe v1';
 
