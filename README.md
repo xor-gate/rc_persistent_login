@@ -3,10 +3,17 @@ Provides a "Keep me logged in" aka "Remember Me" functionality for [Roundcube][r
 
 ![Login with Larry Skin](docs/login_elastic.png)
 
+> [!TIP]
+> This project is a hard-fork of the stable and unmaintained github.com/mfreiholz/persistent_login
+> it has the database requirement stripped. And the security mechanism is improved to use JWT
+> (JSON Web Tokens) mechanism.
+
 ## Download
+
 You can download the plugin from the latest [release tags][github-release] on GitHub.
 
 ## Installation
+
 - Extract the downloaded archive into Roundcube’s plugin directory
   `<roundcube>/plugins/` and rename it to `persistent_login`.
 
@@ -17,26 +24,60 @@ You can download the plugin from the latest [release tags][github-release] on Gi
 $config['plugins'] = array('persistent_login');
 ```
 
-Thats it. All configuration is optional.
+Thats it. No database is required.
+
+## How it works
+
+When the user ticks "Keep me logged in", the plugin stores an encrypted and
+authenticated JSON Web Token (JWE compact serialization, `alg: dir`,
+`enc: A256GCM`) in a cookie. The token contains the username, the IMAP host and
+the password (still additionally encrypted with Roundcube's `des_key`), and
+standard `iss`, `aud`, `iat`, `nbf`, `exp` and `jti` claims. On the next visit
+the token is decrypted, validated and used to log the user in again.
+
+> [!WARNING]
+> Upgrading from the upstream plugin or from a version without JWT invalidates
+> all existing persistent login cookies. Users have to log in once again.
 
 ## Configuration (Optional)
-Persistent Login provides two different ways of usage.
-User-Data cookie or AuthToken cookie based.
 
-### UserData cookie (No database extension required)
-This method doesn’t require any configuration, it is enabled by default.
-It stores the user’s login information encrypted in a cookie.
+Copy `config.inc.php.dist` to `config.inc.php` to change the defaults.
 
-### AuthToken cookie (more secure, recommended)
-This method have to be enabled in the plugins configuration file.
-It requires the creation of a table in your __roundcubemail’s database__ as well.
-The table can be created by the SQL script in the `sql/` directory of the plugin.
-Execute ALL statements from the SQL file.
+### Secret
 
-Enable it in config: `persistent_login/config.inc.php`
-```php
-$rcmail_config['ifpl_use_auth_tokens'] = true;
+The token encryption key is derived (HKDF-SHA256) from `ifpl_secret`. When it is
+empty, Roundcube's `des_key` is used instead. The plugin disables itself if no
+secret of at least 24 bytes is available, or if `des_key` still has Roundcube's
+default value. A dedicated random secret of 32 bytes or more is recommended:
+
+```sh
+openssl rand -base64 32
 ```
 
+```php
+$config['ifpl_secret'] = '<output of the command above>';
+```
+
+Changing the secret (or `des_key` when used as fallback) invalidates all
+persistent login cookies. This is the only way to revoke issued tokens.
+
+## Development
+
+```sh
+composer install
+vendor/bin/phpunit
+```
+
+## Security
+
+See [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for the security review.
+
+# TODO and Considerations
+
+- Web application firewall (WAF)
+- Session refreshing using a refresh token, expire after N time in minutes (e.g 1440 for one day)
+- Audit logging to plain textfile
+- Locking JWT to current IP address (need to keep in mind HTTP proxied X-Forwarded-For IP)
+
 [roundcube]: http://roundcube.net/
-[github-release]: https://github.com/mfreiholz/persistent_login/releases
+[github-release]: https://github.com/xor-gate/rc_persistent_login/releases

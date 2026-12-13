@@ -2,12 +2,6 @@
 	"name": "mfreiholz/persistent_login",
 	"type": "roundcube-plugin",
 	"license": "GPL-3.0+",
-	"repositories": [
-		{
-			"type": "composer",
-			"url": "http://plugins.roundcube.net"
-		}
-	],
 	"require": {
 		"roundcube/plugin-installer": ">=0.1.6"
 	},
@@ -26,5 +20,16 @@
 			"homepage": "https://mfreiholz.de",
 			"role": "Developer"
 		}
-	]
+	],
+	"require-dev": {
+		"phpunit/phpunit": "^10.5 || ^11.0 || ^12.0"
+	},
+	"scripts": {
+		"test": "phpunit"
+	},
+	"config": {
+		"allow-plugins": {
+			"roundcube/plugin-installer": false
+		}
+	}
 }

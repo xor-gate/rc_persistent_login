@@ -2,3 +2,6 @@
 .DS_Store
 config.inc.php
 .vs/
+vendor/
+composer.lock
+.phpunit.cache/

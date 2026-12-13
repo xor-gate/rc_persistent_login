@@ -3,26 +3,34 @@
  * Plugin which provides a persistent login functionality.
  * Also known as "remembery me" or "stay logged in" function.
  *
+ * The login credentials are stored client-side in an encrypted and
+ * authenticated JSON Web Token (JWE, dir + A256GCM). No database is used.
+ *
  * @version @package_version@
  * @author insaneFactory, Manuel Freiholz
  * @website http://www.insanefactory.com/
 */
+require_once __DIR__ . '/lib/persistent_login_jwt.php';
+
 class persistent_login extends rcube_plugin
 {
+	const JWT_ISSUER = 'rc_persistent_login';
+	const JWT_AUDIENCE = 'rc_persistent_login/auth';
+
+	// Roundcube's well-known default des_key; never accept it as JWT secret.
+	const DEFAULT_DES_KEY = 'rcmail-!24ByteDESkey*Str';
+
 	// registered tasks for this plugin.
 	public $task = 'login|logout';
 
 	// name of the persistent authentication token cookie.
 	private $cookie_name;
 
-	// expire time of cookie/token (in milliseconds).
+	// expire time of cookie/token (in seconds).
 	private $cookie_expire_time;
 
-	// indicates whether the token based authentication should be used.
-	private $use_auth_tokens;
-
-	// name of the database table for the token based authentication.
-	private $db_table_auth_tokens;
+	/** @var persistent_login_jwt */
+	private $jwt;
 
 	// temporary variable to hold the login information from "authenticate()" method
 	// to use it in a later called method (login_after())
@@ -38,7 +46,7 @@ class persistent_login extends rcube_plugin
 
 		// check whether the "global_config" plugin is available,
 		// otherwise load the config manually.
-		$plugins = $rcmail->config->get('plugins');
+		$plugins = (array) $rcmail->config->get('plugins', array());
 		$plugins = array_flip($plugins);
 		if (!isset($plugins['global_config'])) {
 			$this->load_config();
@@ -63,10 +71,24 @@ class persistent_login extends rcube_plugin
 		}
 
 		// load plugin configuration.
-		$this->cookie_expire_time = $rcmail->config->get('ifpl_login_expire', 259200);
+		$this->cookie_expire_time = (int) $rcmail->config->get('ifpl_login_expire', 259200);
 		$this->cookie_name = $rcmail->config->get('ifpl_cookie_name', '_pt');
-		$this->use_auth_tokens = $rcmail->config->get('ifpl_use_auth_tokens', false);
-		$this->db_table_auth_tokens = $rcmail->config->get('db_table_auth_tokens', 'auth_tokens');
+
+		$secret = (string) $rcmail->config->get('ifpl_secret', '');
+		if ($secret === '') {
+			$secret = (string) $rcmail->config->get('des_key', '');
+			if ($secret === self::DEFAULT_DES_KEY) {
+				$secret = '';
+			}
+		}
+		try {
+			$this->jwt = new persistent_login_jwt($secret, self::JWT_ISSUER, self::JWT_AUDIENCE);
+		}
+		catch (persistent_login_jwt_exception $e) {
+			// abort plugin initialization
+			error_log('persistent_login disabled: no usable secret configured ("ifpl_secret" or "des_key"): ' . $e->getMessage());
+			return;
+		}
 
 		// login form modification hook.
 		$this->add_hook('template_object_loginform', array($this,'persistent_login_loginform'));
@@ -84,10 +106,10 @@ class persistent_login extends rcube_plugin
 		// to handle redirecting to 'login' normally. most notably,
 		// this may occur when 'session_lifetime' has expired during a
 		// client refresh POST.
-		if ($_SERVER["REQUEST_METHOD"] != "GET") return $args;
+		if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] != 'GET') return $args;
 
 		// if the persistent token is available, we have to redirect to login-authentication.
-		if (self::is_persistent_cookie_available()) {
+		if ($this->is_persistent_cookie_available()) {
 			// store the original _action parameter, so we can redirect to where the user
 			// wanted after successful login
 			if (isset($args['action'])) {
@@ -103,120 +125,36 @@ class persistent_login extends rcube_plugin
 		$this->authenticate_args = $args;
 
 		// check for auth_token cookie.
-		if (!self::is_persistent_cookie_available()) {
+		if (!$this->is_persistent_cookie_available()) {
 			return $args;
 		}
 
 		// --- identify user by cookie. ------------------------------------ //
 
-		$rcmail = rcmail::get_instance();
-
-		// use token mechanic to identify user.
-		if ($this->use_auth_tokens) {
-
-			// remove all expired tokens from database.
-			$rcmail->get_dbh()->query(
-				"DELETE FROM " . $rcmail->db->table_name($this->db_table_auth_tokens)
-				." WHERE expires < ".$rcmail->db->now());
-
-			// 0 - user-id
-			// 1 - auth-token
-			$token_parts = explode('|', self::get_persistent_cookie());
-
-			// abort: invalid cookie format.
-			if (empty($token_parts) || !is_array($token_parts)
-				|| count($token_parts) != 2
-			) {
-				self::unset_persistent_cookie();
-				return $args;
-			}
-
-			// get auth_token data from db.
-			$res = $rcmail->get_dbh()->query(
-				"SELECT * FROM " . $rcmail->db->table_name($this->db_table_auth_tokens)
-				." WHERE token = ?"
-					." AND user_id = ?",
-				$token_parts[1],
-				$token_parts[0]);
-
-			if (($data = $rcmail->get_dbh()->fetch_assoc($res))) {
-				// has the token been expired?
-				/*if (false) {
-					self::unset_persistent_cookie();
-					$rcmail->get_dbh()->query("delete from " . $rcmail->db->table_name('auth_tokens') . " where `token`=? and `user_id`=?", $token_parts[1], $token_parts[0]);
-					error_log('persistent-login expired, of user ' . $token_parts[0]);
-					return $args;
-				}*/
-
-				// set login data.
-				$args['user'] = $data['user_name'];
-				$args['pass'] = $rcmail->decrypt($data['user_pass']);
-				$args['host'] = $data['host'];
-				$args['cookiecheck'] = false;
-				$args['valid'] = true;
-				$args['abort'] = false;
-				$this->authenticate_args = $args;
-
-				// remove token from db.
-				$rcmail->get_dbh()->query(
-					"DELETE FROM " . $rcmail->db->table_name($this->db_table_auth_tokens)
-					." WHERE token = ? "
-						." AND user_id = ?",
-					$token_parts[1],
-					$token_parts[0]);
-			}
-			else {
-				// seems like the token is invalid.
-				// this case can only happen if the token is used a 2nd time -> got hacked?!
-				// for security reason we invalidate all persistent-auth cookies of the user
-				// and log the wrong users IP!
-				self::unset_persistent_cookie();
-				$rcmail->get_dbh()->query(
-					"DELETE FROM " . $rcmail->db->table_name($this->db_table_auth_tokens)
-					. " WHERE user_id = ?",
-					$token_parts[0]);
-				//error_log('seems like a persistent login cookie has been stolen. invalidated all auth-tokens of user ' . $token_parts[0]);
-			}
-
+		$claims = $this->get_persistent_cookie();
+		if ($claims === null
+			|| !isset($claims['host'], $claims['pwd'])
+			|| !is_string($claims['host'])
+			|| !is_string($claims['pwd'])
+		) {
+			$this->unset_persistent_cookie();
+			return $args;
 		}
-		// use only-cookie mechanic to identify the user.
-		else {
 
-			// extract user data from auth_token.
-			// 0 -> user-id
-			// 1 -> username
-			// 2 -> password (encrypted)
-			// 3 -> host
-			// 4 -> expire timestamp
-			$plain_token = $rcmail->decrypt($_COOKIE[$this->cookie_name]);
-			$token_parts = explode('|', $plain_token);
-
-			//error_log('plain token from cookie = '.$plain_token);
-
-			if (!empty($token_parts) && is_array($token_parts)
-				&& count($token_parts) == 5
-			) {
-				// cookie/token expired. (should never occur, because the browser shall delete the cookie)
-				if (time() > $token_parts[4]) {
-					self::unset_persistent_cookie();
-				}
-				// set login data.
-				else {
-					$args['user'] = $token_parts[1];
-					$args['pass'] = $rcmail->decrypt($token_parts[2]);
-					$args['host'] = $token_parts[3];
-					$args['cookiecheck'] = false;
-					$args['valid'] = true;
-					$args['abort'] = false;
-					$this->authenticate_args = $args;
-				}
-			}
-			else {
-				// invalid token.
-				self::unset_persistent_cookie();
-			}
-
+		$password = rcmail::get_instance()->decrypt($claims['pwd']);
+		if (!is_string($password) || $password === '') {
+			$this->unset_persistent_cookie();
+			return $args;
 		}
+
+		// set login data.
+		$args['user'] = $claims['sub'];
+		$args['pass'] = $password;
+		$args['host'] = $claims['host'];
+		$args['cookiecheck'] = false;
+		$args['valid'] = true;
+		$args['abort'] = false;
+		$this->authenticate_args = $args;
 
 		return $args;
 	}
@@ -224,12 +162,12 @@ class persistent_login extends rcube_plugin
 	function login_after($args)
 	{
 		// update the already existing cookie (because of expiration time).
-		if (self::is_persistent_cookie_available()) {
-			self::set_persistent_cookie();
+		if ($this->is_persistent_cookie_available()) {
+			$this->set_persistent_cookie();
 		}
 		// user just logged in by form and wants a cookie now.
 		else if (rcube_utils::get_input_value('_ifpl', rcube_utils::INPUT_POST)) {
-			self::set_persistent_cookie();
+			$this->set_persistent_cookie();
 		}
 		// restore the user requested action unless it's an action
 		// that's not compatible with the 'mail' task, which is always
@@ -242,26 +180,8 @@ class persistent_login extends rcube_plugin
 
 	function logout_after($args)
 	{
-		$rcmail = rcmail::get_instance();
-		if ($this->use_auth_tokens) {
-			// get user-id and token from cookie.
-			$cookie_data = self::get_persistent_cookie();
-			$token_parts = explode('|', $cookie_data);
-
-			if (!empty($token_parts) && is_array($token_parts)
-				&& count($token_parts) == 2
-			) {
-				// remove token from db.
-				$rcmail->get_dbh()->query(
-					"DELETE FROM " . $rcmail->db->table_name($this->db_table_auth_tokens)
-					. " WHERE token = ? AND user_id = ?",
-					$token_parts[1],
-					$token_parts[0]);
-			}
-		}
-
 		// delete the persistent token cookie.
-		self::unset_persistent_cookie();
+		$this->unset_persistent_cookie();
 
 		return $args;
 	}
@@ -290,13 +210,18 @@ class persistent_login extends rcube_plugin
 	///////////////////////////////////////////////////////////////////////////
 
 	/**
-	 * gets the data which is stored in cookie.
+	 * Decrypts and validates the JWT stored in the cookie.
 	 *
-	 * @return string the cookie data.
+	 * @return array|null the validated claims, or null if invalid.
 	 */
 	function get_persistent_cookie()
 	{
-		return rcmail::get_instance()->decrypt($_COOKIE[$this->cookie_name]);
+		try {
+			return $this->jwt->decode($_COOKIE[$this->cookie_name]);
+		}
+		catch (persistent_login_jwt_exception $e) {
+			return null;
+		}
 	}
 
 	/**
@@ -328,50 +253,24 @@ class persistent_login extends rcube_plugin
 			}
 		}
 
-		// user id
-		$user_id = $rcmail->user->ID;
+		$expires = time() + $this->cookie_expire_time;
 
-		// user name
-		$user_name = $rcmail->user->data['username'];
-
-		// user password
-		$user_password = $_SESSION['password'];
-
-
-		if ($this->use_auth_tokens) {
-			// generate new token in database and set it to user as cookie...
-			$auth_token = time() . "-" . self::generate_random_token();
-			$plain_token = $user_id . '|' . $auth_token;
-			$crypt_token = $rcmail->encrypt($plain_token);
-
-			// calculate expire date for database.
-			$ts_expires = time() + $this->cookie_expire_time;
-			$sql_expires = date("Y-m-d H:i:s", $ts_expires);
-
-			// insert token to database.
-			$rcmail->get_dbh()->query(
-				"INSERT INTO ".$rcmail->db->table_name($this->db_table_auth_tokens)
-				." (token, expires, user_id, user_name, user_pass, host)"
-				." VALUES (?, ?, ?, ?, ?, ?)",
-				$auth_token, $sql_expires, $user_id, $user_name, $user_password, $host);
-
-			// set token as cookie.
-			if (!self::set_cookie($this->cookie_name, $crypt_token, $ts_expires)) {
-				error_log('unable to set persistent login cookie for user "'.$rcmail->user->data['username'].'"');
-			}
+		try {
+			// the password is kept in Roundcube's session encryption format.
+			$token = $this->jwt->encode(array(
+				'sub' => (string) $rcmail->user->data['username'],
+				'host' => (string) $host,
+				'pwd' => (string) $_SESSION['password'],
+				'exp' => $expires,
+			));
 		}
-		else {
-			// create encrypted auth_token to store in cookie.
-			// e.g.: "<user_id>|<username>|<ecrypted_password>|<token_creation_timestamp>"
-			$plain_token = $user_id . '|' . $user_name . '|' . $user_password . '|' . $host . '|' . (time() + $this->cookie_expire_time);
-			$crypt_token = $rcmail->encrypt($plain_token);
+		catch (persistent_login_jwt_exception $e) {
+			error_log('unable to create persistent login token: ' . $e->getMessage());
+			return;
+		}
 
-			//error_log('set plain token to cookie = '.$plain_token);
-
-			// set token as cookie.
-			if (!self::set_cookie($this->cookie_name, $crypt_token, time() + $this->cookie_expire_time)) {
-				error_log('unable to set persistent login cookie for user "'.$user_name.'"');
-			}
+		if (!$this->set_cookie($this->cookie_name, $token, $expires)) {
+			error_log('unable to set persistent login cookie');
 		}
 	}
 
@@ -381,7 +280,7 @@ class persistent_login extends rcube_plugin
 	function unset_persistent_cookie()
 	{
 		// remove the cookie.
-		self::remove_cookie($this->cookie_name);
+		$this->remove_cookie($this->cookie_name);
 	}
 
 	/**
@@ -391,33 +290,7 @@ class persistent_login extends rcube_plugin
 	 */
 	function is_persistent_cookie_available()
 	{
-		if (empty($_COOKIE[$this->cookie_name])) {
-			return false;
-		}
-		else {
-			return true;
-		}
-	}
-
-	/**
-	 * generates a random string of numbers and letters.
-	 *
-	 * @param $len length of the generated random string
-	 * @return string
-	 */
-	function generate_random_token($len = 28)
-	{
-		$chars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-		$min = 0;
-		$max = strlen($chars) - 1;
-
-		$random_string = "";
-		for ($i = 0; $i < $len; ++$i) {
-			$pos = mt_rand($min, $max);
-			$random_string.= substr($chars, $pos, 1);
-		}
-
-		return $random_string;
+		return !empty($_COOKIE[$this->cookie_name]) && is_string($_COOKIE[$this->cookie_name]);
 	}
 
 	/**

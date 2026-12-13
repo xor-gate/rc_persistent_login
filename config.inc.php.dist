@@ -4,21 +4,15 @@
 // ----------------------------------
 
 // Time until the peristent login cookie invalidates (in seconds; 60*60*24*3 = 3 days)
-$rcmail_config['ifpl_login_expire'] = 60*60*24*3;
+$config['ifpl_login_expire'] = 60*60*24*3;
 
 // The name of the persistent login cookie.
-$rcmail_config['ifpl_cookie_name'] = '_pt';
+$config['ifpl_cookie_name'] = '_pt';
 
-// ----------------------------------
-// TOKEN BASED (MORE SECURE!) - OPTIONAL
-// Installation of database scripts required. (see "./sql/" folder)
-// ----------------------------------
-
-// Turn on feature  to use tokens.
-$rcmail_config['ifpl_use_auth_tokens'] = false;
-
-// The name of the database table for the AuthTokens.
-$rcmail_config['db_table_auth_tokens'] = 'auth_tokens';
+// Secret used to derive the encryption key of the persistent login token (JWT).
+// At least 24 bytes, 32+ random bytes recommended, e.g. `openssl rand -base64 32`.
+// When empty, Roundcube's "des_key" is used. Changing it revokes all tokens.
+$config['ifpl_secret'] = '';
 
 // ----------------------------------
 // IP BASED RESTRICTION
@@ -27,5 +21,4 @@ $rcmail_config['db_table_auth_tokens'] = 'auth_tokens';
 
 // List of allowed IP masks
 // e.g.: '127.0.0.1/32', '10.10.0.0/24', '1.1.1.0/24'
-$rcmail_config['ifpl_netmask_whitelist'] = array();
-?>
+$config['ifpl_netmask_whitelist'] = array();
