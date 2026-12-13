@@ -1,4 +1,5 @@
-# Persistent Login (Roundcube)
+# Roundcube Webmail Secure Persistent Login Plugin (`xor-gate/rc_persistent_login`)
+
 Provides a "Keep me logged in" aka "Remember Me" functionality for [Roundcube][roundcube].
 
 ![Login with Larry Skin](docs/login_elastic.png)
@@ -65,10 +66,6 @@ The User-Agent can be copied, and neither an IP change nor the previous IP
 proves browser identity. With no server-side state, rotating the cookie does
 not invalidate an older copy that is still valid.
 
-> [!WARNING]
-> Upgrading from the upstream plugin or from a version without JWT invalidates
-> all existing persistent login cookies. Users have to log in once again.
-
 ## Configuration (Optional)
 
 Copy `config.inc.php.dist` to `config.inc.php` in the plugin directory, or set
@@ -81,25 +78,26 @@ the keys in Roundcube's main `config/config.inc.php`.
 | `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
 | `plogin_netmask_whitelist` | `array()` | | IPv4 CIDR list (e.g. `'10.0.0.0/8'`). When non-empty, the plugin is only active for clients in these ranges. |
 
-### Secret
+### Secret and revoke issued tokens
 
 The token encryption key is derived (HKDF-SHA256) from `plogin_secret`. When it is
 empty, Roundcube's `des_key` is used instead. The plugin disables itself if no
-secret of at least 24 bytes is available, or if `des_key` still has Roundcube's
+secret of at least 32 bytes is available, or if `des_key` still has Roundcube's
 default value. A dedicated random secret of 32 bytes or more is recommended:
 
 ```sh
-openssl rand -base64 32
+openssl rand -base64 64
 ```
 
 ```php
 $config['plogin_secret'] = '<output of the command above>';
 ```
 
-Changing the secret (or `des_key` when used as fallback) invalidates all
-persistent login cookies. This is the only way to revoke issued tokens.
+> [!WARNING]
+> Changing the secret (or Roundcube `des_key` when used as fallback) invalidates all
+> persistent login browser cookies. This is the only way to revoke issued tokens because the plugin is server-side stateless (no database session information is stored).
 
-## Upgrading from `persistent_login` (v5.x and older)
+## Upgrading from `github.com/mfreiholz/persistent_login` (v5.x and older)
 
 Version 6 is a breaking release:
 
@@ -113,7 +111,7 @@ Version 6 is a breaking release:
    | `ifpl_login_expire` (seconds) | `plogin_expire_time_min` (**minutes**, divide the old value by 60) |
    | `ifpl_cookie_name` | `plogin_cookie_name` |
    | `ifpl_netmask_whitelist` | `plogin_netmask_whitelist` |
-   | (new) | `plogin_secret` |
+   | (new) | `plogin_secret`, needs to be at least 32 characters |
    | `ifpl_use_auth_tokens`, `db_table_auth_tokens` | removed (no database) |
 
    The `auth_tokens` database table is no longer used and can be dropped.
@@ -183,6 +181,11 @@ See [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for the security review.
 ## Docs
 
 - <https://auth0.com/resources/ebooks/jwt-handbook>
+
+# License
+
+This project is licensed under the GNU General Public License, version 3 or
+later (`GPL-3.0-or-later`). See [LICENSE.md](LICENSE.md).
 
 # TODO and Considerations
 
