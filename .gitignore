@@ -3,6 +3,7 @@
 config.inc.php
 .vs/
 vendor/
+/.test-vendor/
 composer.lock
 .phpunit.cache/
 dist/

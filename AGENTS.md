@@ -22,6 +22,10 @@ refreshed when the IP address rotates.
 
 The JWT based HTTP session cookie is encrypted (using JWT algorithm ID `A256GCM`) to prevent token information disclosure (see TODO).
 
+# Development 
+
+See `Makefile` for the available development and continuous integration targets to run the unit-tests, code coverage.
+
 # Testing
 
 Tests are written using PHPUnit framework and can be executed with `make test`.

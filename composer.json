@@ -36,11 +36,8 @@
 			"role": "Developer (since v6.0.0)"
 		}
 	],
-	"require-dev": {
-		"phpunit/phpunit": "^10.5 || ^11.0 || ^12.0"
-	},
 	"scripts": {
-		"test": "phpunit"
+		"test": "make test"
 	},
 	"config": {
 		"allow-plugins": {

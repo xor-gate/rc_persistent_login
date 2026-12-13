@@ -255,8 +255,7 @@ pattern entirely.
 Run the test suite with:
 
 ```sh
-composer install
-vendor/bin/phpunit
+make test
 ```
 
 `tests/PersistentLoginJwtTest.php` covers:

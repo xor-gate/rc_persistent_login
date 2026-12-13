@@ -127,18 +127,27 @@ Version 6 is a breaking release:
 Requires PHP 8.4+, Composer and GNU make.
 
 ```sh
-make install   # composer install
+make install   # install PHPUnit without installing Roundcube
 make check     # composer validate, php -l, phpunit
 make help      # list all targets
 ```
 
 CI (`.github/workflows/ci.yml`) runs `make check` on PHP 8.4 and 8.5.
+`make audit` checks the standalone PHPUnit dependencies. Audit the runtime
+dependencies separately from the host Roundcube installation.
 
 Run `make coverage` with Xdebug enabled in your CLI PHP installation. The
 target runs the existing PHPUnit suite, including stubbed Roundcube hooks; it
 does not start Docker, Roundcube, or IMAP services. It prints a coverage
 summary and writes `coverage/summary.txt`, `coverage/html/index.html`, and
 `coverage/clover.xml`.
+
+If your CLI PHP does not load Xdebug, run `make coverage-local`. It builds
+and caches a pinned Xdebug module under `.phpunit.cache/xdebug/` without
+changing `php.ini` or installing anything globally. The first run needs
+network access, `curl`, `shasum`, a C compiler, Autoconf, and `phpize` and
+`php-config` matching your selected PHP. Later runs reuse the module.
+`make clean` clears the cache.
 
 In GitHub Actions, the coverage job shows the result in the run summary and
 attaches the HTML and Clover reports as the `phpunit-coverage` artifact.
