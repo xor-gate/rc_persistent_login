@@ -93,7 +93,18 @@ jobs:
           path: coverage-base
           persist-credentials: false
 
+      - name: Check whether the base supports coverage
+        id: base-support
+        working-directory: coverage-base
+        run: |
+          if test -f Makefile && grep -qE '^coverage[[:blank:]]*:' Makefile; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Base comparison unavailable: the exact base commit has no make coverage target.'
+          fi
+
       - uses: shivammathur/setup-php@v2
+        if: steps.base-support.outputs.available == 'true'
         with:
           php-version: "8.5"
           extensions: openssl
@@ -101,10 +112,12 @@ jobs:
           tools: composer
 
       - name: Measure exact base commit
+        if: steps.base-support.outputs.available == 'true'
         working-directory: coverage-base
         run: make coverage
 
       - name: Read base line coverage counts
+        if: steps.base-support.outputs.available == 'true'
         id: lines
         run: php .github/scripts/coverage-lines.php coverage-base/coverage/clover.xml >> "$GITHUB_OUTPUT"
 

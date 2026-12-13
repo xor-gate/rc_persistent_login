@@ -147,9 +147,10 @@ There is no minimum coverage threshold.
 For pull requests from a branch in this repository, CI also updates one
 coverage comment with line coverage for the tested merge commit, the change
 from the exact base commit in percentage points, and a link to the reports.
-If the base commit cannot be measured, the comment shows current coverage
-and marks the comparison unavailable. Forked pull requests still get the
-workflow summary and artifacts, but no coverage comment.
+If the base commit has no `make coverage` target or otherwise cannot be
+measured, the comment shows current coverage and marks the comparison
+unavailable. Forked pull requests still get the workflow summary and
+artifacts, but no coverage comment.
 
 ## Releasing
 
