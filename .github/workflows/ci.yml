@@ -75,55 +75,9 @@ jobs:
             coverage/clover.xml
           if-no-files-found: error
 
-  coverage-base:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    outputs:
-      covered: ${{ steps.lines.outputs.covered }}
-      total: ${{ steps.lines.outputs.total }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: coverage-base
-          persist-credentials: false
-
-      - name: Check whether the base supports coverage
-        id: base-support
-        working-directory: coverage-base
-        run: |
-          if test -f Makefile && grep -qE '^coverage[[:blank:]]*:' Makefile; then
-            echo 'available=true' >> "$GITHUB_OUTPUT"
-          else
-            echo '::notice::Base comparison unavailable: the exact base commit has no make coverage target.'
-          fi
-
-      - uses: shivammathur/setup-php@v2
-        if: steps.base-support.outputs.available == 'true'
-        with:
-          php-version: "8.5"
-          extensions: openssl
-          coverage: xdebug
-          tools: composer
-
-      - name: Measure exact base commit
-        if: steps.base-support.outputs.available == 'true'
-        working-directory: coverage-base
-        run: make coverage
-
-      - name: Read base line coverage counts
-        if: steps.base-support.outputs.available == 'true'
-        id: lines
-        run: php .github/scripts/coverage-lines.php coverage-base/coverage/clover.xml >> "$GITHUB_OUTPUT"
-
   coverage-comment:
     if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.coverage.result == 'success' }}
-    needs: [coverage, coverage-base]
+    needs: coverage
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -135,8 +89,6 @@ jobs:
         env:
           COVERED: ${{ needs.coverage.outputs.covered }}
           TOTAL: ${{ needs.coverage.outputs.total }}
-          BASE_COVERED: ${{ needs.coverage-base.outputs.covered }}
-          BASE_TOTAL: ${{ needs.coverage-base.outputs.total }}
         with:
           script: |
             const parse = (covered, total) => {
@@ -147,7 +99,6 @@ jobs:
             };
             const current = parse(process.env.COVERED, process.env.TOTAL);
             if (!current) throw new Error('Invalid current line coverage counts');
-            const base = parse(process.env.BASE_COVERED, process.env.BASE_TOTAL);
             const pr = context.payload.pull_request;
             const params = { ...context.repo, issue_number: pr.number };
             const marker = '<!-- rc-persistent-login-coverage';
@@ -170,17 +121,12 @@ jobs:
             }
 
             const format = ({ c, t, percent }) => `${percent.toFixed(2)}% (${c}/${t} lines)`;
-            const delta = base ? current.percent - base.percent : null;
-            const difference = delta === null ? 'Unavailable' :
-              `${delta >= 0 ? '+' : ''}${delta.toFixed(2)} percentage points`;
             const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${context.runId}`;
             const body = [
               `${marker} ${run}.${attempt} -->`,
               '### PHPUnit line coverage',
               '',
               `- **PR merge commit** \`${context.sha.slice(0, 12)}\`: ${format(current)}`,
-              `- **Base commit** \`${pr.base.sha.slice(0, 12)}\`: ${base ? format(base) : 'Comparison unavailable'}`,
-              `- **Change:** ${difference}`,
               '',
               `[Workflow run and coverage reports](${runUrl})`
             ].join('\n');
