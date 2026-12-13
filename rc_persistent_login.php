@@ -12,7 +12,7 @@
 */
 require_once __DIR__ . '/lib/persistent_login_jwt.php';
 
-class persistent_login extends rcube_plugin
+class rc_persistent_login extends rcube_plugin
 {
 	const JWT_ISSUER = 'rc_persistent_login';
 	const JWT_AUDIENCE = 'rc_persistent_login/auth';
@@ -26,8 +26,11 @@ class persistent_login extends rcube_plugin
 	// name of the persistent authentication token cookie.
 	private $cookie_name;
 
-	// expire time of cookie/token (in seconds).
-	private $cookie_expire_time;
+	// default expire time of cookie/token (in minutes; 3 days).
+	const DEFAULT_EXPIRE_TIME_MIN = 4320;
+
+	// expire time of cookie/token (in minutes).
+	private $expire_time_min;
 
 	/** @var persistent_login_jwt */
 	private $jwt;
@@ -54,7 +57,7 @@ class persistent_login extends rcube_plugin
 
 		// ip check
 		// only allow plugin for users of a configured ip net mask
-		$netmaskwl = $rcmail->config->get('ifpl_netmask_whitelist', array());
+		$netmaskwl = $rcmail->config->get('plogin_netmask_whitelist', array());
 		if (!empty($netmaskwl)) {
 			$user_ip = $this->remote_addr();
 			$found = false;
@@ -71,10 +74,15 @@ class persistent_login extends rcube_plugin
 		}
 
 		// load plugin configuration.
-		$this->cookie_expire_time = (int) $rcmail->config->get('ifpl_login_expire', 259200);
-		$this->cookie_name = $rcmail->config->get('ifpl_cookie_name', '_pt');
+		$expire_time_min = $rcmail->config->get('plogin_expire_time_min', self::DEFAULT_EXPIRE_TIME_MIN);
+		$this->expire_time_min = filter_var($expire_time_min, FILTER_VALIDATE_INT, array('options' => array('min_range' => 1)));
+		if ($this->expire_time_min === false) {
+			error_log('rc_persistent_login: invalid "plogin_expire_time_min", using default of ' . self::DEFAULT_EXPIRE_TIME_MIN . ' minutes');
+			$this->expire_time_min = self::DEFAULT_EXPIRE_TIME_MIN;
+		}
+		$this->cookie_name = $rcmail->config->get('plogin_cookie_name', '_pt');
 
-		$secret = (string) $rcmail->config->get('ifpl_secret', '');
+		$secret = (string) $rcmail->config->get('plogin_secret', '');
 		if ($secret === '') {
 			$secret = (string) $rcmail->config->get('des_key', '');
 			if ($secret === self::DEFAULT_DES_KEY) {
@@ -86,7 +94,7 @@ class persistent_login extends rcube_plugin
 		}
 		catch (persistent_login_jwt_exception $e) {
 			// abort plugin initialization
-			error_log('persistent_login disabled: no usable secret configured ("ifpl_secret" or "des_key"): ' . $e->getMessage());
+			error_log('rc_persistent_login disabled: no usable secret configured ("plogin_secret" or "des_key"): ' . $e->getMessage());
 			return;
 		}
 
@@ -166,7 +174,7 @@ class persistent_login extends rcube_plugin
 			$this->set_persistent_cookie();
 		}
 		// user just logged in by form and wants a cookie now.
-		else if (rcube_utils::get_input_value('_ifpl', rcube_utils::INPUT_POST)) {
+		else if (rcube_utils::get_input_value('_plogin', rcube_utils::INPUT_POST)) {
 			$this->set_persistent_cookie();
 		}
 		// restore the user requested action unless it's an action
@@ -196,11 +204,11 @@ class persistent_login extends rcube_plugin
 		$this->add_texts('localization', true);
 
 		// import CSS styles.
-		$this->include_stylesheet('persistent_login.css');
+		$this->include_stylesheet('rc_persistent_login.css');
 
 		// import javascript client code.
 		// the javascript code adds the <input type="checkbox"...> to the login form.
-		$this->include_script('persistent_login.js');
+		$this->include_script('rc_persistent_login.js');
 
 		return $content;
 	}
@@ -253,7 +261,7 @@ class persistent_login extends rcube_plugin
 			}
 		}
 
-		$expires = time() + $this->cookie_expire_time;
+		$expires = time() + $this->expire_time_min * 60;
 
 		try {
 			// the password is kept in Roundcube's session encryption format.

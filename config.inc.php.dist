@@ -3,16 +3,17 @@
 // PERSISTENT LOGIN / REMEMBER ME
 // ----------------------------------
 
-// Time until the peristent login cookie invalidates (in seconds; 60*60*24*3 = 3 days)
-$config['ifpl_login_expire'] = 60*60*24*3;
+// Time until the persistent login cookie/token expires, in MINUTES (60*24*3 = 3 days).
+// Must be a positive integer; invalid values fall back to the default (4320).
+$config['plogin_expire_time_min'] = 60 * 24 * 3;
 
 // The name of the persistent login cookie.
-$config['ifpl_cookie_name'] = '_pt';
+$config['plogin_cookie_name'] = '_pt';
 
 // Secret used to derive the encryption key of the persistent login token (JWT).
 // At least 24 bytes, 32+ random bytes recommended, e.g. `openssl rand -base64 32`.
 // When empty, Roundcube's "des_key" is used. Changing it revokes all tokens.
-$config['ifpl_secret'] = '';
+$config['plogin_secret'] = '';
 
 // ----------------------------------
 // IP BASED RESTRICTION
@@ -21,4 +22,4 @@ $config['ifpl_secret'] = '';
 
 // List of allowed IP masks
 // e.g.: '127.0.0.1/32', '10.10.0.0/24', '1.1.1.0/24'
-$config['ifpl_netmask_whitelist'] = array();
+$config['plogin_netmask_whitelist'] = array();

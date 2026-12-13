@@ -8,20 +8,31 @@ Provides a "Keep me logged in" aka "Remember Me" functionality for [Roundcube][r
 > it has the database requirement stripped. And the security mechanism is improved to use JWT
 > (JSON Web Tokens) mechanism.
 
-## Download
-
-You can download the plugin from the latest [release tags][github-release] on GitHub.
-
 ## Installation
 
-- Extract the downloaded archive into Roundcube’s plugin directory
-  `<roundcube>/plugins/` and rename it to `persistent_login`.
+### Composer (recommended)
 
-- Open the Roundcube's main configuration file `<roundcube>/config/main.inc.php`
-  and add the plugin’s name to the active plugins array, e.g.:
+From the Roundcube root directory:
+
+```sh
+composer require xor-gate/rc_persistent_login
+```
+
+[`roundcube/plugin-installer`](https://packagist.org/packages/roundcube/plugin-installer)
+installs the package into `<roundcube>/plugins/rc_persistent_login/`.
+
+### Manual
+
+Download `rc_persistent_login-vX.Y.Z.zip` from the [GitHub releases][github-release]
+and extract it into `<roundcube>/plugins/`. The archive already contains the
+`rc_persistent_login/` directory.
+
+### Enable the plugin
+
+Add the plugin to the active plugins array in `<roundcube>/config/config.inc.php`:
 
 ```php
-$config['plugins'] = array('persistent_login');
+$config['plugins'] = array('rc_persistent_login');
 ```
 
 Thats it. No database is required.
@@ -41,11 +52,19 @@ the token is decrypted, validated and used to log the user in again.
 
 ## Configuration (Optional)
 
-Copy `config.inc.php.dist` to `config.inc.php` to change the defaults.
+Copy `config.inc.php.dist` to `config.inc.php` in the plugin directory, or set
+the keys in Roundcube's main `config/config.inc.php`.
+
+| Key | Default | Unit | Description |
+|-----|---------|------|-------------|
+| `plogin_expire_time_min` | `4320` (3 days) | minutes | Lifetime of the persistent login cookie and token. Must be a positive integer; invalid values fall back to the default and an error is logged. |
+| `plogin_cookie_name` | `'_pt'` | | Name of the persistent login cookie. |
+| `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
+| `plogin_netmask_whitelist` | `array()` | | IPv4 CIDR list (e.g. `'10.0.0.0/8'`). When non-empty, the plugin is only active for clients in these ranges. |
 
 ### Secret
 
-The token encryption key is derived (HKDF-SHA256) from `ifpl_secret`. When it is
+The token encryption key is derived (HKDF-SHA256) from `plogin_secret`. When it is
 empty, Roundcube's `des_key` is used instead. The plugin disables itself if no
 secret of at least 24 bytes is available, or if `des_key` still has Roundcube's
 default value. A dedicated random secret of 32 bytes or more is recommended:
@@ -55,17 +74,87 @@ openssl rand -base64 32
 ```
 
 ```php
-$config['ifpl_secret'] = '<output of the command above>';
+$config['plogin_secret'] = '<output of the command above>';
 ```
 
 Changing the secret (or `des_key` when used as fallback) invalidates all
 persistent login cookies. This is the only way to revoke issued tokens.
 
+## Upgrading from `persistent_login` (v5.x and older)
+
+Version 6 is a breaking release:
+
+1. **Plugin rename:** the plugin is now `rc_persistent_login`. Remove
+   `plugins/persistent_login`, install as described above and replace
+   `persistent_login` with `rc_persistent_login` in `$config['plugins']`.
+2. **Config prefix `ifpl_` → `plogin_`.** Old keys are silently ignored:
+
+   | Old key | New key |
+   |---------|---------|
+   | `ifpl_login_expire` (seconds) | `plogin_expire_time_min` (**minutes**, divide the old value by 60) |
+   | `ifpl_cookie_name` | `plogin_cookie_name` |
+   | `ifpl_netmask_whitelist` | `plogin_netmask_whitelist` |
+   | (new) | `plogin_secret` |
+   | `ifpl_use_auth_tokens`, `db_table_auth_tokens` | removed (no database) |
+
+   The `auth_tokens` database table is no longer used and can be dropped.
+3. **Logins:** existing persistent login cookies are invalid, so users must log in once again.
+4. **Custom skins/CSS:** the login form field `_ifpl` is now `_plogin`. The
+   localization labels are now `plogin_rememberme` and `plogin_rememberme_hint`,
+   and the CSS ids/classes are now `plogin-hint` and `plogin-container`.
+
 ## Development
 
+Requires PHP 8.4+, Composer and GNU make.
+
 ```sh
-composer install
-vendor/bin/phpunit
+make install   # composer install
+make check     # composer validate, php -l, phpunit
+make help      # list all targets
+```
+
+CI (`.github/workflows/ci.yml`) runs `make check` on PHP 8.4 and 8.5.
+
+## Releasing
+
+Packagist does not take uploads: it reads `composer.json` from the GitHub
+repository and creates a version for every git tag `vX.Y.Z[-rc.N]`.
+
+### One-time Packagist setup
+
+1. Log in to <https://packagist.org> with your GitHub account.
+2. Click **Submit** and enter `https://github.com/xor-gate/rc_persistent_login`.
+3. Confirm that the package page doesn't report the auto-update hook as missing.
+   With the Packagist GitHub app integration this happens automatically. Otherwise,
+   add a GitHub webhook (repository **Settings → Webhooks**):
+   - Payload URL: `https://packagist.org/api/github?username=<packagist-user>`
+   - Content type: `application/json`
+   - Secret: your Packagist API token (from your Packagist profile)
+
+### Making a release
+
+Prerequisites: the [GitHub CLI](https://cli.github.com/) is logged in (`gh auth login`),
+and you are on a clean `master` that is in sync with `origin`.
+
+```sh
+make release VERSION=6.0.0-rc.1
+```
+
+This checks the version format, branch, working tree and remote, and that the tag
+doesn't already exist. It then:
+
+1. Runs `make check`.
+2. Creates and pushes the annotated tag `v6.0.0-rc.1`.
+3. Builds `dist/rc_persistent_login-v6.0.0-rc.1.zip` with `git archive`. Files
+   marked `export-ignore` in `.gitattributes` are excluded.
+4. Creates a GitHub release with that zip and generated notes. `-alpha`, `-beta`
+   and `-rc` versions are marked as prereleases.
+
+Packagist picks up the tag through the webhook. If the webhook isn't set up,
+trigger the update manually (keep the token out of shell history, e.g. in a password manager):
+
+```sh
+PACKAGIST_USERNAME=<user> PACKAGIST_API_TOKEN=<token> make packagist-update
 ```
 
 ## Security

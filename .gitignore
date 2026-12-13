@@ -5,3 +5,4 @@ config.inc.php
 vendor/
 composer.lock
 .phpunit.cache/
+dist/

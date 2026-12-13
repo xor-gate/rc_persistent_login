@@ -1,3 +1,3 @@
 <?php
-$labels['ifpl_rememberme'] = 'Διατήρηση σύνδεσης';
+$labels['plogin_rememberme'] = 'Διατήρηση σύνδεσης';
 ?>

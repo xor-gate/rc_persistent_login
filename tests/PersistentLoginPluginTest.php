@@ -10,8 +10,8 @@ class PersistentLoginPluginTest extends TestCase
 	{
 		rcmail::reset();
 		rcmail::get_instance()->config->values = array(
-			'plugins' => array('persistent_login'),
-			'ifpl_secret' => self::SECRET,
+			'plugins' => array('rc_persistent_login'),
+			'plogin_secret' => self::SECRET,
 		);
 		rcube_utils::$cookies = array();
 		$_COOKIE = array();
@@ -27,14 +27,14 @@ class PersistentLoginPluginTest extends TestCase
 
 	private function plugin()
 	{
-		$plugin = new persistent_login();
+		$plugin = new rc_persistent_login();
 		$plugin->init();
 		return $plugin;
 	}
 
 	private function jwt($secret = self::SECRET, $clock = null)
 	{
-		return new persistent_login_jwt($secret, persistent_login::JWT_ISSUER, persistent_login::JWT_AUDIENCE, 60, $clock);
+		return new persistent_login_jwt($secret, rc_persistent_login::JWT_ISSUER, rc_persistent_login::JWT_AUDIENCE, 60, $clock);
 	}
 
 	private function lastCookie()
@@ -68,7 +68,7 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testInitFallsBackToDesKey()
 	{
-		rcmail::get_instance()->config->values['ifpl_secret'] = '';
+		rcmail::get_instance()->config->values['plogin_secret'] = '';
 		rcmail::get_instance()->config->values['des_key'] = 'Zr7kQ2pW9xLm4Tb8Nc1Vd6Yh';
 		$this->assertNotEmpty($this->plugin()->hooks);
 	}
@@ -76,8 +76,8 @@ class PersistentLoginPluginTest extends TestCase
 	public function testInitDisablesPluginWithoutUsableSecret()
 	{
 		$config = rcmail::get_instance()->config;
-		foreach (array('', 'too-short', persistent_login::DEFAULT_DES_KEY) as $des_key) {
-			$config->values['ifpl_secret'] = '';
+		foreach (array('', 'too-short', rc_persistent_login::DEFAULT_DES_KEY) as $des_key) {
+			$config->values['plogin_secret'] = '';
 			$config->values['des_key'] = $des_key;
 			$this->assertSame(array(), @$this->plugin()->hooks, "des_key '$des_key' must not be accepted");
 		}
@@ -85,7 +85,7 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testInitHonoursNetmaskWhitelist()
 	{
-		rcmail::get_instance()->config->values['ifpl_netmask_whitelist'] = array('10.0.0.0/8');
+		rcmail::get_instance()->config->values['plogin_netmask_whitelist'] = array('10.0.0.0/8');
 		$this->assertSame(array(), $this->plugin()->hooks);
 
 		$_SERVER['REMOTE_ADDR'] = '10.1.2.3';
@@ -96,12 +96,12 @@ class PersistentLoginPluginTest extends TestCase
 	{
 		$plugin = $this->plugin();
 		$plugin->authenticate($this->loginArgs());
-		$_POST['_ifpl'] = '1';
+		$_POST['_plogin'] = '1';
 		$plugin->login_after(array('action' => null));
 
 		$cookie = $this->lastCookie();
 		$this->assertSame('_pt', $cookie['name']);
-		$this->assertEqualsWithDelta(time() + 259200, $cookie['exp'], 5);
+		$this->assertEqualsWithDelta(time() + 4320 * 60, $cookie['exp'], 5);
 		$this->assertStringNotContainsString('alice', $cookie['value']);
 		$this->assertStringNotContainsString('p@ss', $cookie['value']);
 
@@ -110,6 +110,42 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame('ssl://imap.example.org:993', $claims['host']);
 		$this->assertSame($_SESSION['password'], $claims['pwd']);
 		$this->assertSame($cookie['exp'], $claims['exp']);
+	}
+
+	private function expiryForConfig($value)
+	{
+		rcmail::get_instance()->config->values['plogin_expire_time_min'] = $value;
+		rcube_utils::$cookies = array();
+		$plugin = $this->plugin();
+		$plugin->authenticate($this->loginArgs());
+		$_POST['_plogin'] = '1';
+		$plugin->login_after(array());
+		$cookie = $this->lastCookie();
+		$this->assertSame($cookie['exp'], $this->jwt()->decode($cookie['value'])['exp']);
+		return $cookie['exp'] - time();
+	}
+
+	public function testExpireTimeIsConfiguredInMinutes()
+	{
+		$this->assertEqualsWithDelta(90 * 60, $this->expiryForConfig(90), 5);
+		$this->assertEqualsWithDelta(15 * 60, $this->expiryForConfig('15'), 5);
+	}
+
+	public function testInvalidExpireTimeFallsBackToDefault()
+	{
+		foreach (array(0, -5, 'abc', 1.5, '', array(10)) as $value) {
+			$this->assertEqualsWithDelta(rc_persistent_login::DEFAULT_EXPIRE_TIME_MIN * 60,
+				$this->expiryForConfig($value), 5, var_export($value, true));
+		}
+	}
+
+	public function testLegacyRememberMeFieldIsIgnored()
+	{
+		$plugin = $this->plugin();
+		$plugin->authenticate($this->loginArgs());
+		$_POST['_ifpl'] = '1';
+		$plugin->login_after(array());
+		$this->assertSame(array(), rcube_utils::$cookies);
 	}
 
 	public function testLoginWithoutRememberMeSetsNoCookie()
@@ -143,7 +179,7 @@ class PersistentLoginPluginTest extends TestCase
 	public function testRememberedLoginRefreshesCookie()
 	{
 		$plugin = $this->plugin();
-		$_POST['_ifpl'] = '1';
+		$_POST['_plogin'] = '1';
 		$plugin->authenticate($this->loginArgs());
 		$plugin->login_after(array());
 		$first = $this->lastCookie()['value'];

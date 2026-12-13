@@ -4,7 +4,7 @@ Information of the preformed security audit:
 
 | | |
 |---|---|
-| Scope | `persistent_login.php`, `persistent_login.js`, `config.inc.php.dist`, `composer.json`, `sql/` (removed) |
+| Scope | `rc_persistent_login.php` (formerly `persistent_login.php`), `rc_persistent_login.js`, `config.inc.php.dist`, `composer.json`, `sql/` (removed) |
 | Baseline | Upstream `mfreiholz/persistent_login` v5.2.0 (commit `bde7b68`) |
 | Audited against | [OWASP JWT Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html), [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) |
 | Date | 2026-12-13 |
@@ -31,7 +31,7 @@ unchanged.
 | PL-10 | Low | Cookie removal silently skipped when headers are already sent | Open |
 | PL-11 | Low | Username written to error log | Fixed |
 | PL-12 | Low | IP range check is IPv4-only and fails open for `0.0.0.0/x` on malformed input | Open |
-| PL-13 | Info | Composer metadata: plain-HTTP repository, upstream package name | Partially fixed |
+| PL-13 | Info | Composer metadata: plain-HTTP repository, upstream package name | Fixed |
 | PL-14 | Info | Client-side HTML built by string concatenation | Accepted |
 
 ---
@@ -57,7 +57,7 @@ default `DES-EDE3-CBC`) and has **no integrity protection (MAC)**:
   unsigned JWS (`alg: none`), extra header members (`crit`, `zip`, ...) and a
   non-empty encrypted-key part (OWASP: "None hashing algorithm").
 - The key is derived with HKDF-SHA256 (with a purpose-specific `info`) from
-  `ifpl_secret`, falling back to `des_key`. Secrets shorter than 24 bytes and
+  `plogin_secret`, falling back to `des_key`. Secrets shorter than 24 bytes and
   Roundcube's well-known default `des_key` are refused, and the plugin disables
   itself.
 - `kid` (key fingerprint) is checked in constant time.
@@ -97,18 +97,18 @@ the JWE.
 - Anyone holding the cookie (XSS is mitigated by `HttpOnly`; malware, a shared
   computer, or backups are not) has account access until `exp`.
 - Anyone who also has the secret(s) can recover the plaintext password.
-  If `ifpl_secret` is unset, a single key (`des_key`) protects both layers.
+  If `plogin_secret` is unset, a single key (`des_key`) protects both layers.
 
-**Recommendation:** set a dedicated `ifpl_secret` (32+ random bytes), keep
-`ifpl_login_expire` short, enforce HTTPS (`force_https`), and keep the
+**Recommendation:** set a dedicated `plogin_secret` (32+ random bytes), keep
+`plogin_expire_time_min` short, enforce HTTPS (`force_https`), and keep the
 "not on public computers" hint. Long term, IMAP auth via OAuth refresh tokens
 or app passwords would avoid storing the primary password.
 
 ## PL-04: IP whitelist bypass via `X-Forwarded-For` (Medium, Open)
 
-`remote_addr()` (persistent_login.php:354) prefers the client-controlled
+`remote_addr()` (rc_persistent_login.php:362) prefers the client-controlled
 `X-Forwarded-For` header over `REMOTE_ADDR`. Any client can send
-`X-Forwarded-For: 10.0.0.1` and satisfy `ifpl_netmask_whitelist`. The header
+`X-Forwarded-For: 10.0.0.1` and satisfy `plogin_netmask_whitelist`. The header
 can also be a comma-separated list, which the code doesn't handle.
 
 **Recommendation:** use `rcube_utils::remote_addr()`, which honours Roundcube's
@@ -116,9 +116,9 @@ can also be a comma-separated list, which the code doesn't handle.
 
 ## PL-05: No absolute lifetime (Medium, Open)
 
-`login_after()` (persistent_login.php:162) issues a fresh token with a new
+`login_after()` (rc_persistent_login.php:170) issues a fresh token with a new
 `exp` on every cookie-based login. A token that's used at least once every
-`ifpl_login_expire` seconds never expires, which goes against the OWASP
+`plogin_expire_time_min` minutes never expires, which goes against the OWASP
 recommendation of an absolute timeout. A stolen token can be kept alive
 indefinitely in the same way.
 
@@ -130,12 +130,12 @@ configured maximum such as 30 days.
 
 Without server-side state, a token stays valid until `exp`:
 
-- Logout only deletes the cookie client-side (`logout_after`, persistent_login.php:181).
+- Logout only deletes the cookie client-side (`logout_after`, rc_persistent_login.php:189).
 - A copied token stays usable after logout.
 - `jti` is not tracked, so replay within the lifetime is possible.
 
 Mitigations: a password change makes the stored password stop working at
-IMAP. Rotating `ifpl_secret` (or `des_key`) revokes all tokens. Both are
+IMAP. Rotating `plogin_secret` (or `des_key`) revokes all tokens. Both are
 documented in README.md.
 
 **Recommendation (optional):** a small deny-list of `jti` values or a per-user
@@ -177,7 +177,7 @@ configured `imap_host` list, as the login form does.
 
 ## PL-10: Cookie removal skipped when headers are sent (Low, Open)
 
-`remove_cookie()` (persistent_login.php:320) returns `false` without logging if
+`remove_cookie()` (rc_persistent_login.php:328) returns `false` without logging if
 `headers_sent()`, and callers ignore the return value. Logout could then leave
 the cookie in place without anyone noticing.
 
@@ -191,7 +191,7 @@ The new code logs neither usernames nor token contents.
 
 ## PL-12: IP range check limitations (Low, Open)
 
-`ip_in_range()` (persistent_login.php:340) uses `ip2long()`, so it is
+`ip_in_range()` (rc_persistent_login.php:348) uses `ip2long()`, so it is
 IPv4-only. For IPv6 or malformed input `ip2long()` returns `false`, which is
 treated as `0` and matches ranges such as `0.0.0.0/8`. A non-numeric netmask
 isn't validated either.
@@ -200,19 +200,22 @@ isn't validated either.
 `false` for invalid input, and add IPv6 CIDR support (for example
 `rcube_utils::check_ip()`-style logic or `inet_pton` comparisons).
 
-## PL-13: Composer metadata (Info, Partially fixed)
+## PL-13: Composer metadata (Info, Fixed)
 
 - The `repositories` entry pointed to the retired, plain-HTTP
   `http://plugins.roundcube.net`, which modern Composer refuses (`secure-http`)
   and which is a supply-chain risk. **Removed**; `roundcube/plugin-installer`
   resolves from Packagist.
-- **Open:** `name`, `homepage` and `authors` still point to upstream
-  `mfreiholz/persistent_login`. Publishing under that name could shadow the
-  upstream package. `version` (5.3.0) does not match the last tag (5.2.0).
+- The package used the upstream name `mfreiholz/persistent_login` and a
+  hard-coded `version` that didn't match the tags. **Fixed:** it's published as
+  `xor-gate/rc_persistent_login`, and the plugin is renamed to `rc_persistent_login`
+  to match the installer's directory. `version` is removed (git tags are the
+  source of truth). The license is the valid SPDX ID `GPL-3.0-or-later`.
+  `roundcube/plugin-installer` is pinned to `>=0.3.12` (latest and newer).
 
 ## PL-14: HTML built by string concatenation in JS (Info, Accepted)
 
-`persistent_login.js` concatenates `rcmail.gettext()` output into HTML.
+`rc_persistent_login.js` concatenates `rcmail.gettext()` output into HTML.
 Localization strings are server-controlled, not user input, so the risk is
 accepted. Building elements with `$('<label>').text(...)` would remove the
 pattern entirely.

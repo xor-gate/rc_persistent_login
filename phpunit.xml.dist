@@ -10,7 +10,7 @@
         <ini name="error_log" value="/dev/null"/>
     </php>
     <testsuites>
-        <testsuite name="persistent_login">
+        <testsuite name="rc_persistent_login">
             <directory>tests</directory>
         </testsuite>
     </testsuites>

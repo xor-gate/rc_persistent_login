@@ -114,4 +114,4 @@ class rcube_utils
 	}
 }
 
-require_once __DIR__ . '/../persistent_login.php';
+require_once __DIR__ . '/../rc_persistent_login.php';
