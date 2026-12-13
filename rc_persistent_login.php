@@ -11,6 +11,7 @@
  * @website http://www.insanefactory.com/
 */
 require_once __DIR__ . '/lib/persistent_login_session.php';
+require_once __DIR__ . '/lib/persistent_login_audit_logger.php';
 
 class rc_persistent_login extends rcube_plugin
 {
@@ -33,12 +34,14 @@ class rc_persistent_login extends rcube_plugin
 	private $expire_time_min;
 
 	private persistent_login_session $session;
+	private ?persistent_login_audit_logger $audit_logger = null;
 
 	// temporary variable to hold the login information from "authenticate()" method
 	// to use it in a later called method (login_after())
 	private $authenticate_args = array();
 
 	private ?array $roaming_claims = null;
+	private bool $roaming_rotated = false;
 
 	// temporary variable to hold the original _action parameter when trying to log in
 	// using data from persisten cookie
@@ -100,6 +103,20 @@ class rc_persistent_login extends rcube_plugin
 			return;
 		}
 
+		$filename = $rcmail->config->get('plogin_audit_log_file', '');
+		$this->audit_logger = null;
+		if ($filename !== '') {
+			try {
+				if (!is_string($filename)) {
+					throw new InvalidArgumentException('Audit log requires a local filename');
+				}
+				$this->audit_logger = new persistent_login_audit_logger($filename);
+			}
+			catch (InvalidArgumentException $e) {
+				error_log('rc_persistent_login: invalid "plogin_audit_log_file"');
+			}
+		}
+
 		// login form modification hook.
 		$this->add_hook('template_object_loginform', array($this,'persistent_login_loginform'));
 
@@ -135,6 +152,7 @@ class rc_persistent_login extends rcube_plugin
 	{
 		$this->authenticate_args = $args;
 		$this->roaming_claims = null;
+		$this->roaming_rotated = false;
 
 		// check for auth_token cookie.
 		if (!$this->is_persistent_cookie_available()) {
@@ -147,19 +165,27 @@ class rc_persistent_login extends rcube_plugin
 			$remembered = $this->session->resume(
 				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
 		}
+		catch (persistent_login_jwt_subject_exception $e) {
+			$this->reject_persistent_cookie(
+				$e instanceof persistent_login_jwt_expired_exception
+					? persistent_login_audit_log_event_id::ev_session_expired
+					: persistent_login_audit_log_event_id::ev_session_error,
+				$e->username);
+			return $args;
+		}
 		catch (persistent_login_jwt_exception $e) {
 			$this->unset_persistent_cookie();
 			return $args;
 		}
-		catch (persistent_login_roaming_exception | \Random\RandomException $e) {
+		catch (persistent_login_session_roaming_exception $e) {
 			error_log('rc_persistent_login: remembered login rejected: ' . $e->getMessage());
-			$this->unset_persistent_cookie();
+			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error, $e->username);
 			return $args;
 		}
 
 		$password = rcmail::get_instance()->decrypt($remembered['encrypted_password']);
 		if (!is_string($password) || $password === '') {
-			$this->unset_persistent_cookie();
+			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error, $remembered['user']);
 			return $args;
 		}
 
@@ -172,12 +198,16 @@ class rc_persistent_login extends rcube_plugin
 		$args['abort'] = false;
 		$this->authenticate_args = $args;
 		$this->roaming_claims = $remembered['roaming'];
+		$this->roaming_rotated = $remembered['rotated'];
 
 		return $args;
 	}
 
 	function login_after($args)
 	{
+		if ($this->roaming_claims !== null) {
+			$this->audit(persistent_login_audit_log_event_id::ev_session_used, $this->authenticate_args['user']);
+		}
 		if ($this->roaming_claims !== null || rcube_utils::get_input_value('_plogin', rcube_utils::INPUT_POST)) {
 			$this->set_persistent_cookie();
 		}
@@ -194,7 +224,8 @@ class rc_persistent_login extends rcube_plugin
 	{
 		if ($this->roaming_claims !== null) {
 			$this->roaming_claims = null;
-			$this->unset_persistent_cookie();
+			$this->roaming_rotated = false;
+			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error, $this->authenticate_args['user']);
 		}
 
 		return $args;
@@ -202,10 +233,34 @@ class rc_persistent_login extends rcube_plugin
 
 	function logout_after($args)
 	{
-		// delete the persistent token cookie.
-		$this->unset_persistent_cookie();
+		$had_cookie = $this->is_persistent_cookie_available();
+		$removed = $this->unset_persistent_cookie();
+		if ($had_cookie) {
+			$this->audit(
+				$removed ? persistent_login_audit_log_event_id::ev_session_destroy : persistent_login_audit_log_event_id::ev_session_error,
+				$args['user'] ?? null);
+		}
 
 		return $args;
+	}
+
+	private function audit(persistent_login_audit_log_event_id $event, mixed $username): void
+	{
+		if ($this->audit_logger === null || !is_string($username) || $username === '') {
+			return;
+		}
+		try {
+			$this->audit_logger->log(new persistent_login_audit_log_entry($event, $username, time()));
+		}
+		catch (RuntimeException | JsonException $e) {
+			error_log('rc_persistent_login: unable to write persistent login audit event (' . $event->value . ')');
+		}
+	}
+
+	private function reject_persistent_cookie(persistent_login_audit_log_event_id $event, string $username): void
+	{
+		$this->unset_persistent_cookie();
+		$this->audit($event, $username);
 	}
 
 	///////////////////////////////////////////////////////////////////////////
@@ -261,20 +316,29 @@ class rc_persistent_login extends rcube_plugin
 		}
 
 		$expires = time() + $this->expire_time_min * 60;
+		$username = (string) $rcmail->user->data['username'];
 
 		try {
 			// the password is kept in Roundcube's session encryption format.
 			$token = $this->session->issue(
-				(string) $rcmail->user->data['username'], (string) $host, (string) $_SESSION['password'],
+				$username, (string) $host, (string) $_SESSION['password'],
 				$expires, $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null, $this->roaming_claims);
 		}
 		catch (persistent_login_jwt_exception | persistent_login_roaming_exception | \Random\RandomException $e) {
 			error_log('unable to create persistent login token: ' . $e->getMessage());
+			$this->audit(persistent_login_audit_log_event_id::ev_session_error, $username);
 			return;
 		}
 
 		if (!$this->set_cookie($this->cookie_name, $token, $expires)) {
 			error_log('unable to set persistent login cookie');
+			$this->audit(persistent_login_audit_log_event_id::ev_session_error, $username);
+		}
+		elseif ($this->roaming_claims === null) {
+			$this->audit(persistent_login_audit_log_event_id::ev_session_created, $username);
+		}
+		elseif ($this->roaming_rotated) {
+			$this->audit(persistent_login_audit_log_event_id::ev_session_refresh, $username);
 		}
 	}
 
@@ -285,7 +349,9 @@ class rc_persistent_login extends rcube_plugin
 	{
 		if (!$this->remove_cookie($this->cookie_name)) {
 			error_log('unable to remove persistent login cookie');
+			return false;
 		}
+		return true;
 	}
 
 	/**

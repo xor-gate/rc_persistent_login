@@ -15,6 +15,18 @@ class persistent_login_jwt_exception extends Exception
 {
 }
 
+class persistent_login_jwt_subject_exception extends persistent_login_jwt_exception
+{
+	public function __construct(string $message, public readonly string $username)
+	{
+		parent::__construct($message);
+	}
+}
+
+class persistent_login_jwt_expired_exception extends persistent_login_jwt_subject_exception
+{
+}
+
 class persistent_login_jwt
 {
 	const ALG = 'dir';
@@ -207,16 +219,16 @@ class persistent_login_jwt
 
 		$now = $this->now();
 		if ($claims['exp'] <= $now - $this->leeway) {
-			throw new persistent_login_jwt_exception('token expired');
+			throw new persistent_login_jwt_expired_exception('token expired', $claims['sub']);
 		}
 		if ($claims['nbf'] > $now + $this->leeway) {
-			throw new persistent_login_jwt_exception('token not yet valid');
+			throw new persistent_login_jwt_subject_exception('token not yet valid', $claims['sub']);
 		}
 		if ($claims['iat'] > $now + $this->leeway) {
-			throw new persistent_login_jwt_exception('token issued in the future');
+			throw new persistent_login_jwt_subject_exception('token issued in the future', $claims['sub']);
 		}
 		if ($claims['exp'] <= $claims['iat']) {
-			throw new persistent_login_jwt_exception('invalid token lifetime');
+			throw new persistent_login_jwt_subject_exception('invalid token lifetime', $claims['sub']);
 		}
 	}
 

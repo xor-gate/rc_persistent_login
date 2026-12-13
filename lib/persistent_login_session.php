@@ -3,25 +3,41 @@
 require_once __DIR__ . '/persistent_login_jwt.php';
 require_once __DIR__ . '/persistent_login_roaming.php';
 
+class persistent_login_session_roaming_exception extends persistent_login_roaming_exception
+{
+	public function __construct(public readonly string $username, Throwable $previous)
+	{
+		parent::__construct($previous->getMessage(), 0, $previous);
+	}
+}
+
 class persistent_login_session
 {
 	public function __construct(private persistent_login_jwt $jwt)
 	{
 	}
 
-	/** @return array{user: string, host: string, encrypted_password: string, roaming: array} */
+	/** @return array{user: string, host: string, encrypted_password: string, roaming: array, rotated: bool} */
 	public function resume(string $token, mixed $ip, mixed $user_agent): array
 	{
 		$claims = $this->jwt->decode($token);
 		if (!isset($claims['host'], $claims['pwd']) || !is_string($claims['host']) || !is_string($claims['pwd'])) {
-			throw new persistent_login_jwt_exception('missing or invalid credential claims');
+			throw new persistent_login_jwt_subject_exception('missing or invalid credential claims', $claims['sub']);
+		}
+
+		try {
+			$roaming = persistent_login_roaming::advance($claims, $ip, $user_agent);
+		}
+		catch (persistent_login_roaming_exception | \Random\RandomException $e) {
+			throw new persistent_login_session_roaming_exception($claims['sub'], $e);
 		}
 
 		return array(
 			'user' => $claims['sub'],
 			'host' => $claims['host'],
 			'encrypted_password' => $claims['pwd'],
-			'roaming' => persistent_login_roaming::advance($claims, $ip, $user_agent),
+			'roaming' => $roaming,
+			'rotated' => $roaming['roam_rtok'] !== $claims['roam_rtok'],
 		);
 	}
 

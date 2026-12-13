@@ -15,6 +15,10 @@ $config['plogin_cookie_name'] = '_pt';
 // When empty, Roundcube's "des_key" is used. Changing it revokes all tokens.
 $config['plogin_secret'] = '';
 
+// Optional JSON Lines audit log. Use an absolute local path outside the web root.
+// Leave empty to disable auditing.
+$config['plogin_audit_log_file'] = '';
+
 // ----------------------------------
 // IP BASED RESTRICTION
 // Since 5.0

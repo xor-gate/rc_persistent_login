@@ -78,6 +78,7 @@ the keys in Roundcube's main `config/config.inc.php`.
 | `plogin_expire_time_min` | `4320` (3 days) | minutes | Lifetime of the persistent login cookie and token. Must be a positive integer; invalid values fall back to the default and an error is logged. |
 | `plogin_cookie_name` | `'_pt'` | | Name of the persistent login cookie. |
 | `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
+| `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
 | `plogin_netmask_whitelist` | `array()` | | IPv4 CIDR list (e.g. `'10.0.0.0/8'`). When non-empty, the plugin is only active for clients in these ranges. |
 
 ### Secret and revoke issued tokens
@@ -98,6 +99,53 @@ $config['plogin_secret'] = '<output of the command above>';
 > [!WARNING]
 > Changing the secret (or Roundcube `des_key` when used as fallback) invalidates all
 > persistent login browser cookies. This is the only way to revoke issued tokens because the plugin is server-side stateless (no database session information is stored).
+
+### Audit log
+
+Set `$config['plogin_audit_log_file']` to an absolute path on a local
+filesystem to enable auditing. Use a trusted, access-restricted directory
+outside the web root that PHP-FPM can write to. The log records usernames;
+never put passwords, cookies, or tokens in audit context. Audit write
+failures are reported to PHP's error log without changing login behavior.
+
+| Event ID | Recorded when |
+|----------|---------------|
+| `ev_session_created` | An opt-in login schedules a new persistent cookie. |
+| `ev_session_used` | Remembered credentials lead to a successful sign-in. |
+| `ev_session_refresh` | A remembered sign-in reissues the cookie after roaming to a different IP. Same-IP reissues do not log a refresh. |
+| `ev_session_expired` | An authenticated, correctly scoped token fails its expiration check. |
+| `ev_session_error` | A persistent login operation fails and the username is known. |
+| `ev_session_destroy` | Explicit logout schedules removal of an existing persistent cookie. This does not revoke copies of the token. |
+
+Events without a trustworthy username are skipped. Each JSON line contains
+`event_id`, `username`, and `timestamp` (integer Unix seconds), plus an
+optional `context` object.
+
+The logger can also be used without Roundcube:
+
+```php
+require_once 'lib/persistent_login_audit_logger.php';
+
+$logger = new persistent_login_audit_logger('/var/log/roundcube/persistent-login.jsonl');
+$logger->log(new persistent_login_audit_log_entry(
+    persistent_login_audit_log_event_id::ev_session_created, 'alice@example.org', time()
+));
+
+foreach ($logger->log_fetch_last_entries(10) as $entry) {
+    echo $entry->format_datetime(), ' (', $entry->format_relative_time(), ')', PHP_EOL;
+}
+```
+
+Reads return up to the requested number of typed entries, newest first, or
+an empty array for zero or a missing or empty file. Negative limits,
+invalid selected records, and I/O failures throw exceptions. The display
+helpers leave the stored timestamp unchanged: `format_datetime()` defaults
+to UTC and accepts a `DateTimeZone`; `format_relative_time()` uses elapsed
+24-hour days and accepts an optional Unix reference time.
+
+File locking is advisory and requires all readers and writers to cooperate.
+It is not a crash-durability or tamper-resistance guarantee. No rotation
+or retention is built in.
 
 ## Upgrading from `github.com/mfreiholz/persistent_login` (v5.x and older)
 

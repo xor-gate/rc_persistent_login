@@ -9,6 +9,8 @@ class PersistentLoginPluginTest extends TestCase
 {
 	const SECRET = 'plugin-secret-0123456789abcdefghijklmn';
 
+	private ?string $audit_file = null;
+
 	protected function setUp(): void
 	{
 		rcmail::reset();
@@ -34,6 +36,22 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin = new rc_persistent_login();
 		$plugin->init();
 		return $plugin;
+	}
+
+	protected function tearDown(): void
+	{
+		if ($this->audit_file !== null && is_file($this->audit_file)) {
+			unlink($this->audit_file);
+		}
+	}
+
+	private function enableAudit(): persistent_login_audit_logger
+	{
+		$filename = tempnam(sys_get_temp_dir(), 'plogin-plugin-audit-');
+		$this->assertNotFalse($filename);
+		$this->audit_file = $filename;
+		rcmail::get_instance()->config->values['plogin_audit_log_file'] = $filename;
+		return new persistent_login_audit_logger($filename);
 	}
 
 	private function jwt($secret = self::SECRET, $clock = null)
@@ -346,6 +364,106 @@ class PersistentLoginPluginTest extends TestCase
 		$_COOKIE['_pt'] = 'anything';
 		$this->assertSame(array('x' => 1), $this->plugin()->logout_after(array('x' => 1)));
 		$this->assertCookieRemoved();
+	}
+
+	public function testAuditsCreationUseRoamingRefreshAndExplicitLogout(): void
+	{
+		$logger = $this->enableAudit();
+		$_POST['_plogin'] = '1';
+		$plugin = $this->plugin();
+		$plugin->authenticate($this->loginArgs());
+		$plugin->login_after(array());
+		$_COOKIE['_pt'] = $this->lastCookie()['value'];
+		$_POST = array();
+
+		foreach (array('192.0.2.10', '2001:db8::10') as $ip) {
+			$_SERVER['REMOTE_ADDR'] = $ip;
+			$plugin = $this->plugin();
+			$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
+			$plugin->login_after(array());
+			$_COOKIE['_pt'] = $this->lastCookie()['value'];
+		}
+		$logout = array('user' => 'alice@example.org', 'host' => 'imap.example.org', 'lang' => 'en_US');
+		$this->assertSame($logout, $this->plugin()->logout_after($logout));
+		$this->assertCookieRemoved();
+		$_COOKIE = array();
+		$this->plugin()->logout_after($logout);
+		$_COOKIE['_pt'] = 'present';
+		$this->plugin()->logout_after(array());
+
+		$entries = $logger->log_fetch_last_entries(10);
+		$this->assertSame(array(
+			persistent_login_audit_log_event_id::ev_session_destroy,
+			persistent_login_audit_log_event_id::ev_session_refresh,
+			persistent_login_audit_log_event_id::ev_session_used,
+			persistent_login_audit_log_event_id::ev_session_used,
+			persistent_login_audit_log_event_id::ev_session_created,
+		), array_column($entries, 'event_id'));
+		$this->assertSame(array_fill(0, 5, 'alice@example.org'), array_column($entries, 'username'));
+	}
+
+	public function testAuditsOnlyFailuresWithAVerifiedUsername(): void
+	{
+		$logger = $this->enableAudit();
+		$claims = array(
+			'sub' => 'verified@example.org', 'host' => 'imap.example.org',
+			'pwd' => $_SESSION['password'],
+		) + $this->roamingClaims();
+		$wrong_scope = new persistent_login_jwt(self::SECRET, 'not-the-plugin', rc_persistent_login::JWT_AUDIENCE);
+		$tokens = array(
+			$this->jwt(self::SECRET, fn () => time() - 7200)->encode(array('exp' => time() - 3600) + $claims),
+			$this->jwt()->encode(array('exp' => time() + 3600, 'pwd' => 'not-encrypted') + $claims),
+			$wrong_scope->encode(array('exp' => time() + 3600) + $claims),
+			'garbage',
+		);
+		$submitted = array('user' => 'untrusted@example.org') + $this->loginArgs();
+		foreach ($tokens as $token) {
+			$_COOKIE['_pt'] = $token;
+			$this->assertSame($submitted, $this->plugin()->authenticate($submitted));
+			$this->assertCookieRemoved();
+		}
+		$_COOKIE['_pt'] = $this->jwt()->encode(array('exp' => time() + 3600) + $claims);
+		$_SERVER['HTTP_USER_AGENT'] = 'Browser/2';
+		$this->assertSame($submitted, $this->plugin()->authenticate($submitted));
+		$this->assertCookieRemoved();
+		$_SERVER['HTTP_USER_AGENT'] = 'Browser/1';
+		$plugin = $this->plugin();
+		$this->assertTrue($plugin->authenticate($submitted)['valid']);
+		$plugin->login_failed($submitted);
+		$this->assertCookieRemoved();
+
+		$entries = $logger->log_fetch_last_entries(10);
+		$this->assertSame(array(
+			persistent_login_audit_log_event_id::ev_session_error,
+			persistent_login_audit_log_event_id::ev_session_error,
+			persistent_login_audit_log_event_id::ev_session_error,
+			persistent_login_audit_log_event_id::ev_session_expired,
+		), array_column($entries, 'event_id'));
+		$this->assertSame(array_fill(0, 4, 'verified@example.org'), array_column($entries, 'username'));
+	}
+
+	public function testDisabledAndUnwritableAuditDoNotChangeCookieIssuance(): void
+	{
+		$this->enableAudit();
+		$previous = ini_set('error_log', $this->audit_file);
+		try {
+			foreach (array('', dirname($this->audit_file)) as $filename) {
+				rcmail::get_instance()->config->values['plogin_audit_log_file'] = $filename;
+				$_POST['_plogin'] = '1';
+				$plugin = $this->plugin();
+				$plugin->authenticate($this->loginArgs());
+				$plugin->login_after(array());
+				$this->assertSame('alice@example.org', $this->jwt()->decode($this->lastCookie()['value'])['sub']);
+				if ($filename === '') {
+					$this->assertSame('', file_get_contents($this->audit_file));
+				}
+			}
+			$this->assertStringContainsString('unable to write persistent login audit event (ev_session_created)',
+				file_get_contents($this->audit_file));
+		}
+		finally {
+			ini_set('error_log', $previous);
+		}
 	}
 
 	public function testStartupRedirectsGetWithCookieToLoginAndRestoresAction()
