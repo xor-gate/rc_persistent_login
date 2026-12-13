@@ -8,6 +8,8 @@ Provides a "Keep me logged in" aka "Remember Me" functionality for [Roundcube][r
 > This project is a hard-fork of the stable and unmaintained github.com/mfreiholz/persistent_login
 > it has the database requirement stripped. And the security mechanism is improved to use JWT
 > (JSON Web Tokens) mechanism.
+>
+> See requirements in the PHP [`composer.json`](composer.json) file.
 
 ## Installation
 
@@ -141,6 +143,13 @@ summary and writes `coverage/summary.txt`, `coverage/html/index.html`, and
 In GitHub Actions, the coverage job shows the result in the run summary and
 attaches the HTML and Clover reports as the `phpunit-coverage` artifact.
 There is no minimum coverage threshold.
+
+For pull requests from a branch in this repository, CI also updates one
+coverage comment with line coverage for the tested merge commit, the change
+from the exact base commit in percentage points, and a link to the reports.
+If the base commit cannot be measured, the comment shows current coverage
+and marks the comparison unavailable. Forked pull requests still get the
+workflow summary and artifacts, but no coverage comment.
 
 ## Releasing
 

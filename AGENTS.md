@@ -22,7 +22,11 @@ refreshed when the IP address rotates.
 
 The JWT based HTTP session cookie is encrypted (using JWT algorithm ID `A256GCM`) to prevent token information disclosure (see TODO).
 
-NOTE(JEJA): Use roundcube secret/encryption facility...
+# Testing
+
+Tests are written using PHPUnit framework and can be executed with `make test`.
+
+# Security auditing ruleset
 
 For security auditing follow at least the rules from the following websites:
 - <https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html>

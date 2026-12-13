@@ -37,6 +37,9 @@ jobs:
 
   coverage:
     runs-on: ubuntu-latest
+    outputs:
+      covered: ${{ steps.lines.outputs.covered }}
+      total: ${{ steps.lines.outputs.total }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +52,10 @@ jobs:
 
       - name: Generate coverage reports
         run: make coverage
+
+      - name: Read line coverage counts
+        id: lines
+        run: php .github/scripts/coverage-lines.php coverage/clover.xml >> "$GITHUB_OUTPUT"
 
       - name: Publish coverage summary
         run: |
@@ -67,3 +74,106 @@ jobs:
             coverage/html/
             coverage/clover.xml
           if-no-files-found: error
+
+  coverage-base:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      covered: ${{ steps.lines.outputs.covered }}
+      total: ${{ steps.lines.outputs.total }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: coverage-base
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: openssl
+          coverage: xdebug
+          tools: composer
+
+      - name: Measure exact base commit
+        working-directory: coverage-base
+        run: make coverage
+
+      - name: Read base line coverage counts
+        id: lines
+        run: php .github/scripts/coverage-lines.php coverage-base/coverage/clover.xml >> "$GITHUB_OUTPUT"
+
+  coverage-comment:
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.coverage.result == 'success' }}
+    needs: [coverage, coverage-base]
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    concurrency:
+      group: coverage-comment-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          COVERED: ${{ needs.coverage.outputs.covered }}
+          TOTAL: ${{ needs.coverage.outputs.total }}
+          BASE_COVERED: ${{ needs.coverage-base.outputs.covered }}
+          BASE_TOTAL: ${{ needs.coverage-base.outputs.total }}
+        with:
+          script: |
+            const parse = (covered, total) => {
+              if (!/^\d+$/.test(covered) || !/^\d+$/.test(total)) return null;
+              const [c, t] = [Number(covered), Number(total)];
+              return Number.isSafeInteger(c) && Number.isSafeInteger(t) && t > 0 && c <= t
+                ? { c, t, percent: c / t * 100 } : null;
+            };
+            const current = parse(process.env.COVERED, process.env.TOTAL);
+            if (!current) throw new Error('Invalid current line coverage counts');
+            const base = parse(process.env.BASE_COVERED, process.env.BASE_TOTAL);
+            const pr = context.payload.pull_request;
+            const params = { ...context.repo, issue_number: pr.number };
+            const marker = '<!-- rc-persistent-login-coverage';
+            const comments = await github.paginate(github.rest.issues.listComments, params);
+            const existing = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(`${marker} `));
+            const previous = existing?.body.match(/^<!-- rc-persistent-login-coverage (\d+)\.(\d+) -->/);
+            const run = Number(process.env.GITHUB_RUN_NUMBER);
+            const attempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+            if (previous && (Number(previous[1]) > run ||
+                (Number(previous[1]) === run && Number(previous[2]) > attempt))) {
+              core.info('Skipping an older coverage run.');
+              return;
+            }
+
+            const { data: latest } = await github.rest.pulls.get({ ...context.repo, pull_number: pr.number });
+            if (latest.state !== 'open' || latest.head.sha !== pr.head.sha || latest.base.sha !== pr.base.sha) {
+              core.info('Skipping coverage for a closed or superseded pull request revision.');
+              return;
+            }
+
+            const format = ({ c, t, percent }) => `${percent.toFixed(2)}% (${c}/${t} lines)`;
+            const delta = base ? current.percent - base.percent : null;
+            const difference = delta === null ? 'Unavailable' :
+              `${delta >= 0 ? '+' : ''}${delta.toFixed(2)} percentage points`;
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${context.runId}`;
+            const body = [
+              `${marker} ${run}.${attempt} -->`,
+              '### PHPUnit line coverage',
+              '',
+              `- **PR merge commit** \`${context.sha.slice(0, 12)}\`: ${format(current)}`,
+              `- **Base commit** \`${pr.base.sha.slice(0, 12)}\`: ${base ? format(base) : 'Comparison unavailable'}`,
+              `- **Change:** ${difference}`,
+              '',
+              `[Workflow run and coverage reports](${runUrl})`
+            ].join('\n');
+
+            if (existing) {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ ...params, body });
+            }
