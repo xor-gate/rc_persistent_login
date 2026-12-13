@@ -46,6 +46,25 @@ the password (still additionally encrypted with Roundcube's `des_key`), and
 standard `iss`, `aud`, `iat`, `nbf`, `exp` and `jti` claims. On the next visit
 the token is decrypted, validated and used to log the user in again.
 
+### Roaming between networks
+
+Remembered logins support switching networks by default. If the User-Agent is
+unchanged, a successful remembered login from a different IP moves the old IP
+into the previous-IP field and generates a new roaming refresh token. On the
+same IP, the roaming fields stay unchanged while the cookie expiry is renewed.
+A changed or missing User-Agent, or a missing or invalid IP, requires a normal
+login. This does not change how Roundcube handles already-active sessions.
+
+Roaming reads `REMOTE_ADDR` and ignores raw forwarding headers. Behind a
+reverse proxy, configure trusted infrastructure to set `REMOTE_ADDR` to the
+client address if you want roaming to detect client network changes. The
+separate IP whitelist is unchanged.
+
+The refresh token is part of the encrypted cookie, not a second credential.
+The User-Agent can be copied, and neither an IP change nor the previous IP
+proves browser identity. With no server-side state, rotating the cookie does
+not invalidate an older copy that is still valid.
+
 > [!WARNING]
 > Upgrading from the upstream plugin or from a version without JWT invalidates
 > all existing persistent login cookies. Users have to log in once again.

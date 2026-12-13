@@ -1,5 +1,6 @@
 <?php
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class PersistentLoginPluginTest extends TestCase
@@ -19,6 +20,7 @@ class PersistentLoginPluginTest extends TestCase
 		$_SERVER['REQUEST_METHOD'] = 'GET';
 		unset($_SERVER['HTTP_X_FORWARDED_FOR']);
 		$_SERVER['REMOTE_ADDR'] = '192.0.2.10';
+		$_SERVER['HTTP_USER_AGENT'] = 'Browser/1';
 		$_SESSION = array(
 			'password' => rcmail::get_instance()->encrypt('p@ss|word'),
 			'storage_host' => 'imap.example.org',
@@ -35,6 +37,11 @@ class PersistentLoginPluginTest extends TestCase
 	private function jwt($secret = self::SECRET, $clock = null)
 	{
 		return new persistent_login_jwt($secret, rc_persistent_login::JWT_ISSUER, rc_persistent_login::JWT_AUDIENCE, 60, $clock);
+	}
+
+	private function roamingClaims()
+	{
+		return persistent_login_roaming::initialize('192.0.2.10', 'Browser/1');
 	}
 
 	private function lastCookie()
@@ -110,6 +117,8 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame('ssl://imap.example.org:993', $claims['host']);
 		$this->assertSame($_SESSION['password'], $claims['pwd']);
 		$this->assertSame($cookie['exp'], $claims['exp']);
+		$this->assertSame('192.0.2.10', $claims['roam_ipcurrent']);
+		$this->assertNull($claims['roam_ipprevious']);
 	}
 
 	private function expiryForConfig($value)
@@ -156,6 +165,16 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array(), rcube_utils::$cookies);
 	}
 
+	public function testMissingUserAgentPreventsCookieIssuance()
+	{
+		unset($_SERVER['HTTP_USER_AGENT']);
+		$plugin = $this->plugin();
+		$plugin->authenticate($this->loginArgs());
+		$_POST['_plogin'] = '1';
+		$plugin->login_after(array());
+		$this->assertSame(array(), rcube_utils::$cookies);
+	}
+
 	public function testAuthenticateWithValidCookieLogsIn()
 	{
 		$_COOKIE['_pt'] = $this->jwt()->encode(array(
@@ -163,7 +182,7 @@ class PersistentLoginPluginTest extends TestCase
 			'host' => 'ssl://imap.example.org:993',
 			'pwd' => rcmail::get_instance()->encrypt('p@ss|word'),
 			'exp' => time() + 3600,
-		));
+		) + $this->roamingClaims());
 
 		$args = $this->plugin()->authenticate(array('host' => 'other'));
 
@@ -194,11 +213,68 @@ class PersistentLoginPluginTest extends TestCase
 
 		$second = $this->lastCookie()['value'];
 		$this->assertNotSame($first, $second);
-		$this->assertSame('alice@example.org', $this->jwt()->decode($second)['sub']);
+		$claims = $this->jwt()->decode($second);
+		$this->assertSame('alice@example.org', $claims['sub']);
+		$this->assertSame($this->jwt()->decode($first)['roam_rtok'], $claims['roam_rtok']);
+	}
+
+	public function testRoamingCookieRotatesAfterSuccessfulLoginOnAnotherNetwork()
+	{
+		$plugin = $this->plugin();
+		$_POST['_plogin'] = '1';
+		$plugin->authenticate($this->loginArgs());
+		$plugin->login_after(array());
+		$_COOKIE['_pt'] = $this->lastCookie()['value'];
+		$initial = $this->jwt()->decode($_COOKIE['_pt']);
+
+		$_POST = array();
+		rcube_utils::$cookies = array();
+		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
+		$_SERVER['HTTP_X_FORWARDED_FOR'] = $initial['roam_ipcurrent'];
+		$plugin = $this->plugin();
+		$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
+		$this->assertSame(array(), rcube_utils::$cookies);
+		$plugin->login_after(array());
+
+		$_COOKIE['_pt'] = $this->lastCookie()['value'];
+		$rotated = $this->jwt()->decode($_COOKIE['_pt']);
+		$this->assertSame('2001:db8::10', $rotated['roam_ipcurrent']);
+		$this->assertSame($initial['roam_ipcurrent'], $rotated['roam_ipprevious']);
+		$this->assertSame($initial['roam_ua_hash'], $rotated['roam_ua_hash']);
+		$this->assertNotSame($initial['roam_rtok'], $rotated['roam_rtok']);
+		$this->assertTrue($this->plugin()->authenticate($this->loginArgs())['valid']);
+	}
+
+	#[DataProvider('userAgentMismatchNetworks')]
+	public function testUserAgentChangeRejectsAndExpiresCookie(string $ip): void
+	{
+		$_COOKIE['_pt'] = $this->jwt()->encode(array(
+			'sub' => 'alice@example.org',
+			'host' => 'imap.example.org',
+			'pwd' => $_SESSION['password'],
+			'exp' => time() + 3600,
+		) + $this->roamingClaims());
+		$_SERVER['REMOTE_ADDR'] = $ip;
+		$_SERVER['HTTP_USER_AGENT'] = 'Browser/2';
+		$plugin = $this->plugin();
+
+		$this->assertSame($this->loginArgs(), $plugin->authenticate($this->loginArgs()));
+		$this->assertCookieRemoved();
+		$plugin->login_after(array());
+		$this->assertCount(1, rcube_utils::$cookies);
+	}
+
+	public static function userAgentMismatchNetworks(): array
+	{
+		return array(
+			'same IP' => array('192.0.2.10'),
+			'changed IP' => array('2001:db8::10'),
+		);
 	}
 
 	public function testInvalidCookiesAreRemovedAndIgnored()
 	{
+		$roaming = $this->roamingClaims();
 		$tokens = array(
 			'garbage' => 'garbage',
 			'legacy format' => base64_encode('42|alice|enc:x|host|9999999999'),
@@ -207,19 +283,24 @@ class PersistentLoginPluginTest extends TestCase
 			'expired' => $this->jwt(self::SECRET, function () { return time() - 7200; })->encode(
 				array('sub' => 'alice', 'host' => 'h', 'pwd' => 'enc:eA==', 'exp' => time() - 3600)),
 			'missing host' => $this->jwt()->encode(
-				array('sub' => 'alice', 'pwd' => 'enc:eA==', 'exp' => time() + 60)),
+				array('sub' => 'alice', 'pwd' => 'enc:eA==', 'exp' => time() + 60) + $roaming),
 			'non string pwd' => $this->jwt()->encode(
-				array('sub' => 'alice', 'host' => 'h', 'pwd' => array('x'), 'exp' => time() + 60)),
+				array('sub' => 'alice', 'host' => 'h', 'pwd' => array('x'), 'exp' => time() + 60) + $roaming),
 			'undecryptable pwd' => $this->jwt()->encode(
-				array('sub' => 'alice', 'host' => 'h', 'pwd' => 'plain', 'exp' => time() + 60)),
+				array('sub' => 'alice', 'host' => 'h', 'pwd' => 'plain', 'exp' => time() + 60) + $roaming),
+			'pre-roaming JWE' => $this->jwt()->encode(
+				array('sub' => 'alice', 'host' => 'h', 'pwd' => $_SESSION['password'], 'exp' => time() + 60)),
 		);
 
 		foreach ($tokens as $name => $token) {
 			rcube_utils::$cookies = array();
 			$_COOKIE['_pt'] = $token;
 			$input = $this->loginArgs();
+			$plugin = $this->plugin();
 
-			$this->assertSame($input, $this->plugin()->authenticate($input), $name);
+			$this->assertSame($input, $plugin->authenticate($input), $name);
+			$plugin->login_after(array());
+			$this->assertCount(1, rcube_utils::$cookies, $name);
 			$this->assertCookieRemoved();
 		}
 	}

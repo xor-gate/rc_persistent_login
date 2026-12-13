@@ -11,6 +11,7 @@
  * @website http://www.insanefactory.com/
 */
 require_once __DIR__ . '/lib/persistent_login_jwt.php';
+require_once __DIR__ . '/lib/persistent_login_roaming.php';
 
 class rc_persistent_login extends rcube_plugin
 {
@@ -38,6 +39,8 @@ class rc_persistent_login extends rcube_plugin
 	// temporary variable to hold the login information from "authenticate()" method
 	// to use it in a later called method (login_after())
 	private $authenticate_args = array();
+
+	private ?array $roaming_claims = null;
 
 	// temporary variable to hold the original _action parameter when trying to log in
 	// using data from persisten cookie
@@ -131,6 +134,7 @@ class rc_persistent_login extends rcube_plugin
 	function authenticate($args)
 	{
 		$this->authenticate_args = $args;
+		$this->roaming_claims = null;
 
 		// check for auth_token cookie.
 		if (!$this->is_persistent_cookie_available()) {
@@ -149,6 +153,16 @@ class rc_persistent_login extends rcube_plugin
 			return $args;
 		}
 
+		try {
+			$roaming_claims = persistent_login_roaming::advance(
+				$claims, $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
+		}
+		catch (persistent_login_roaming_exception | \Random\RandomException $e) {
+			error_log('rc_persistent_login: remembered login rejected: ' . $e->getMessage());
+			$this->unset_persistent_cookie();
+			return $args;
+		}
+
 		$password = rcmail::get_instance()->decrypt($claims['pwd']);
 		if (!is_string($password) || $password === '') {
 			$this->unset_persistent_cookie();
@@ -163,18 +177,14 @@ class rc_persistent_login extends rcube_plugin
 		$args['valid'] = true;
 		$args['abort'] = false;
 		$this->authenticate_args = $args;
+		$this->roaming_claims = $roaming_claims;
 
 		return $args;
 	}
 
 	function login_after($args)
 	{
-		// update the already existing cookie (because of expiration time).
-		if ($this->is_persistent_cookie_available()) {
-			$this->set_persistent_cookie();
-		}
-		// user just logged in by form and wants a cookie now.
-		else if (rcube_utils::get_input_value('_plogin', rcube_utils::INPUT_POST)) {
+		if ($this->roaming_claims !== null || rcube_utils::get_input_value('_plogin', rcube_utils::INPUT_POST)) {
 			$this->set_persistent_cookie();
 		}
 		// restore the user requested action unless it's an action
@@ -264,15 +274,17 @@ class rc_persistent_login extends rcube_plugin
 		$expires = time() + $this->expire_time_min * 60;
 
 		try {
+			$roaming_claims = $this->roaming_claims ?? persistent_login_roaming::initialize(
+				$_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
 			// the password is kept in Roundcube's session encryption format.
 			$token = $this->jwt->encode(array(
 				'sub' => (string) $rcmail->user->data['username'],
 				'host' => (string) $host,
 				'pwd' => (string) $_SESSION['password'],
 				'exp' => $expires,
-			));
+			) + $roaming_claims);
 		}
-		catch (persistent_login_jwt_exception $e) {
+		catch (persistent_login_jwt_exception | persistent_login_roaming_exception | \Random\RandomException $e) {
 			error_log('unable to create persistent login token: ' . $e->getMessage());
 			return;
 		}
@@ -287,8 +299,9 @@ class rc_persistent_login extends rcube_plugin
 	 */
 	function unset_persistent_cookie()
 	{
-		// remove the cookie.
-		$this->remove_cookie($this->cookie_name);
+		if (!$this->remove_cookie($this->cookie_name)) {
+			error_log('unable to remove persistent login cookie');
+		}
 	}
 
 	/**
@@ -311,6 +324,9 @@ class rc_persistent_login extends rcube_plugin
 	 */
 	function set_cookie($name, $value, $exp = 0)
 	{
+		if (headers_sent()) {
+			return false;
+		}
 		if (class_exists('rcube_utils')) {
 			rcube_utils::setcookie($name, $value, $exp);
 		} else {
@@ -327,15 +343,7 @@ class rc_persistent_login extends rcube_plugin
 	 */
 	function remove_cookie($name)
 	{
-		if (headers_sent()) {
-			return false;
-		}
-		if (class_exists('rcube_utils')) {
-			rcube_utils::setcookie($name, "", time() - 60);
-		} else {
-			rcmail::get_instance()->setcookie($name, "", time() - 60);
-		}
-		return true;
+		return $this->set_cookie($name, '', time() - 60);
 	}
 
 	/**

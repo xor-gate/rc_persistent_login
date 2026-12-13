@@ -28,7 +28,7 @@ unchanged.
 | PL-07 | Medium | Stale cookie is not removed after a failed IMAP login | Open |
 | PL-08 | Low | Cookie not bound to host (`__Host-` prefix), cookie tossing / login CSRF | Open |
 | PL-09 | Low | IMAP `host` from cookie not checked against configured hosts | Open |
-| PL-10 | Low | Cookie removal silently skipped when headers are already sent | Open |
+| PL-10 | Low | Cookie removal silently skipped when headers are already sent | Fixed |
 | PL-11 | Low | Username written to error log | Fixed |
 | PL-12 | Low | IP range check is IPv4-only and fails open for `0.0.0.0/x` on malformed input | Open |
 | PL-13 | Info | Composer metadata: plain-HTTP repository, upstream package name | Fixed |
@@ -133,6 +133,7 @@ Without server-side state, a token stays valid until `exp`:
 - Logout only deletes the cookie client-side (`logout_after`, rc_persistent_login.php:189).
 - A copied token stays usable after logout.
 - `jti` is not tracked, so replay within the lifetime is possible.
+- Roaming rotation does not change this: `roam_rtok` is not tracked either.
 
 Mitigations: a password change makes the stored password stop working at
 IMAP. Rotating `plogin_secret` (or `des_key`) revokes all tokens. Both are
@@ -141,6 +142,25 @@ documented in README.md.
 **Recommendation (optional):** a small deny-list of `jti` values or a per-user
 "tokens valid after" timestamp in Roundcube user preferences (no extra table)
 would allow per-user revocation on logout.
+
+## Follow-up audit: Persistent-login roaming
+
+Scope: the roaming claim helper and the persistent-cookie authentication and
+reissue paths. Reviewed against the [OWASP JWT Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html)
+and [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+This does not supersede findings outside the roaming flow.
+
+| Check | Result |
+|-------|--------|
+| Claim validation and cookie lifecycle | JWE integrity and standard claims are checked before using roaming claims. Missing or malformed roaming claims, invalid request metadata, and a User-Agent mismatch reject remembered credentials and request cookie expiry. Merely presenting a cookie cannot trigger renewal. Roundcube's `login_after` hook writes a replacement only after a successful login. |
+| Client address trust | Roaming validates and normalizes both IPv4 and IPv6 and reads only `REMOTE_ADDR`. A proxy must set it using trusted client-address handling. This does not address the separate whitelist behavior in PL-04 or PL-12. |
+| Token generation and disclosure | Each rotation generates 32 random bytes with PHP's `random_bytes`. Current and previous IPs, the User-Agent hash, and the refresh token are stored inside the authenticated encrypted cookie. Roaming rejection logs report only the reason, not those values or the login credentials. |
+| Browser binding and replay (Accepted) | The User-Agent is not a secret or proof of possession. The previous IP is informational and does not restrict which new IPs are accepted. The server stores no latest refresh token, so a valid copy with a matching User-Agent can still be used after rotation or logout; PL-03 and PL-06 still apply. |
+| Lifetime (Open; PL-05) | Successful remembered logins still renew expiry even on the same IP. Roaming adds no absolute lifetime, so expiry limits the unused life of a particular cookie, not the lifetime of a chain of renewed cookies. |
+
+Mitigations remain HTTPS, a dedicated random encryption secret, and a short
+persistent-cookie lifetime. Single-use rotation or individual revocation would
+require server-side state. Neither is provided by roaming.
 
 ## PL-07: Stale cookie not cleared after failed login (Medium, Open)
 
@@ -175,14 +195,12 @@ fixed, the claim can't be altered without the key. The fallback path in
 **Recommendation:** before using the token, check `host` against the
 configured `imap_host` list, as the login form does.
 
-## PL-10: Cookie removal skipped when headers are sent (Low, Open)
+## PL-10: Cookie removal silently skipped when headers are sent (Low, Fixed)
 
-`remove_cookie()` (rc_persistent_login.php:328) returns `false` without logging if
-`headers_sent()`, and callers ignore the return value. Logout could then leave
-the cookie in place without anyone noticing.
-
-**Recommendation:** log the failure. Roundcube normally emits no output before
-these hooks, so the risk is low.
+When headers were already sent, cookie removal could fail without a log.
+Cookie writes and removals now check for that condition and log when they
+cannot send the header. The browser may keep the old cookie in that case, but
+this does not cause the plugin to accept a rejected cookie.
 
 ## PL-11: Username in error log (Low, Fixed)
 
