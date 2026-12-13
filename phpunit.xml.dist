@@ -13,4 +13,10 @@
             <directory>tests</directory>
         </testsuite>
     </testsuites>
+    <source>
+        <include>
+            <file>rc_persistent_login.php</file>
+            <directory suffix=".php">lib</directory>
+        </include>
+    </source>
 </phpunit>

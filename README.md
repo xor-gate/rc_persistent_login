@@ -132,6 +132,16 @@ make help      # list all targets
 
 CI (`.github/workflows/ci.yml`) runs `make check` on PHP 8.4 and 8.5.
 
+Run `make coverage` with Xdebug enabled in your CLI PHP installation. The
+target runs the existing PHPUnit suite, including stubbed Roundcube hooks; it
+does not start Docker, Roundcube, or IMAP services. It prints a coverage
+summary and writes `coverage/summary.txt`, `coverage/html/index.html`, and
+`coverage/clover.xml`.
+
+In GitHub Actions, the coverage job shows the result in the run summary and
+attaches the HTML and Clover reports as the `phpunit-coverage` artifact.
+There is no minimum coverage threshold.
+
 ## Releasing
 
 Packagist does not take uploads: it reads `composer.json` from the GitHub

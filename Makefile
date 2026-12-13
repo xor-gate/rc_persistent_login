@@ -16,7 +16,7 @@ TAG         = v$(VERSION)
 DIST_ZIP    = $(DIST_DIR)/$(PLUGIN)-$(TAG).zip
 
 .DEFAULT_GOAL := help
-.PHONY: help install lint validate test audit check dist release release-guard packagist-update clean
+.PHONY: help install lint validate test coverage audit check dist release release-guard packagist-update clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -35,6 +35,13 @@ validate: ## Validate composer.json (strict)
 
 test: vendor/autoload.php ## Run the PHPUnit test suite
 	vendor/bin/phpunit --debug
+
+coverage: vendor/autoload.php ## Run PHPUnit and generate coverage reports
+	@mkdir -p coverage
+	XDEBUG_MODE=coverage $(PHP) vendor/bin/phpunit --testsuite rc_persistent_login --colors=never \
+		--coverage-text=coverage/summary.txt --only-summary-for-coverage-text \
+		--coverage-html coverage/html --coverage-clover coverage/clover.xml
+	@cat coverage/summary.txt
 
 audit: vendor/autoload.php ## Check dependencies for known vulnerabilities
 	$(COMPOSER) audit

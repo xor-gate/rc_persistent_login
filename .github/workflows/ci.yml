@@ -34,3 +34,36 @@ jobs:
 
       - name: Audit dependencies
         run: make audit
+
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: openssl
+          coverage: xdebug
+          tools: composer
+
+      - name: Generate coverage reports
+        run: make coverage
+
+      - name: Publish coverage summary
+        run: |
+          {
+            echo '### PHPUnit code coverage'
+            echo
+            echo '```text'
+            cat coverage/summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phpunit-coverage
+          path: |
+            coverage/html/
+            coverage/clover.xml
+          if-no-files-found: error
