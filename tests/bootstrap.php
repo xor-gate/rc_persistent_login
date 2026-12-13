@@ -99,11 +99,9 @@ class rcube_utils
 {
 	const INPUT_POST = 2;
 
-	public static $cookies = array();
-
-	public static function setcookie($name, $value, $exp = 0)
+	public static function https_check($port = null, $use_https = true)
 	{
-		self::$cookies[] = array('name' => $name, 'value' => $value, 'exp' => $exp);
+		return ($_SERVER['HTTPS'] ?? '') === 'on';
 	}
 
 	public static function get_input_value($fname, $source)
@@ -113,3 +111,14 @@ class rcube_utils
 }
 
 require_once __DIR__ . '/../rc_persistent_login.php';
+
+class persistent_login_plugin_stub extends rc_persistent_login
+{
+	public static $cookies = array();
+
+	protected function send_cookie(string $name, string $value, array $options): bool
+	{
+		self::$cookies[] = array('name' => $name, 'value' => $value, 'exp' => $options['expires'], 'options' => $options);
+		return true;
+	}
+}

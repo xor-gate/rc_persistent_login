@@ -17,12 +17,13 @@ class rc_persistent_login extends rcube_plugin
 {
 	const JWT_ISSUER = 'rc_persistent_login';
 	const JWT_AUDIENCE = 'rc_persistent_login/auth';
+	private const DEFAULT_COOKIE_NAME = '__Host-plogin';
 
 	// Roundcube's well-known default des_key; never accept it as JWT secret.
 	const DEFAULT_DES_KEY = 'rcmail-!24ByteDESkey*Str';
 
 	// registered tasks for this plugin.
-	public $task = 'login|logout';
+	public $task = 'login|logout|mail';
 
 	// name of the persistent authentication token cookie.
 	private $cookie_name;
@@ -35,13 +36,13 @@ class rc_persistent_login extends rcube_plugin
 
 	private persistent_login_session $session;
 	private ?persistent_login_audit_logger $audit_logger = null;
+	private bool $debug_enabled = false;
 
 	// temporary variable to hold the login information from "authenticate()" method
 	// to use it in a later called method (login_after())
 	private $authenticate_args = array();
 
 	private ?array $roaming_claims = null;
-	private bool $roaming_rotated = false;
 
 	// temporary variable to hold the original _action parameter when trying to log in
 	// using data from persisten cookie
@@ -49,6 +50,10 @@ class rc_persistent_login extends rcube_plugin
 
 	function init()
 	{
+		if (!rcube_utils::https_check(null, false)) {
+			return;
+		}
+
 		$rcmail = rcmail::get_instance();
 
 		// check whether the "global_config" plugin is available,
@@ -84,7 +89,11 @@ class rc_persistent_login extends rcube_plugin
 			error_log('rc_persistent_login: invalid "plogin_expire_time_min", using default of ' . self::DEFAULT_EXPIRE_TIME_MIN . ' minutes');
 			$this->expire_time_min = self::DEFAULT_EXPIRE_TIME_MIN;
 		}
-		$this->cookie_name = $rcmail->config->get('plogin_cookie_name', '_pt');
+		$this->cookie_name = $rcmail->config->get('plogin_cookie_name', self::DEFAULT_COOKIE_NAME);
+		if (!is_string($this->cookie_name) || !preg_match('/\A__Host-[A-Za-z0-9_.-]+\z/', $this->cookie_name)) {
+			error_log('rc_persistent_login: invalid "plogin_cookie_name", using ' . self::DEFAULT_COOKIE_NAME);
+			$this->cookie_name = self::DEFAULT_COOKIE_NAME;
+		}
 
 		$secret = (string) $rcmail->config->get('plogin_secret', '');
 		if ($secret === '') {
@@ -104,6 +113,7 @@ class rc_persistent_login extends rcube_plugin
 		}
 
 		$filename = $rcmail->config->get('plogin_audit_log_file', '');
+		$this->debug_enabled = $rcmail->config->get('plogin_debug_enable', false) === true;
 		$this->audit_logger = null;
 		if ($filename !== '') {
 			try {
@@ -126,6 +136,9 @@ class rc_persistent_login extends rcube_plugin
 		$this->add_hook('login_after', array($this, 'login_after'));
 		$this->add_hook('login_failed', array($this, 'login_failed'));
 		$this->add_hook('logout_after', array($this, 'logout_after'));
+		if ($this->debug_enabled && $this->audit_logger !== null) {
+			$this->add_hook('ready', array($this, 'audit_mailbox_load'));
+		}
 	}
 
 	function startup($args)
@@ -134,7 +147,9 @@ class rc_persistent_login extends rcube_plugin
 		// to handle redirecting to 'login' normally. most notably,
 		// this may occur when 'session_lifetime' has expired during a
 		// client refresh POST.
-		if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] != 'GET') return $args;
+		if (($args['task'] ?? null) !== 'login' || ($_SERVER['REQUEST_METHOD'] ?? null) !== 'GET') {
+			return $args;
+		}
 
 		// if the persistent token is available, we have to redirect to login-authentication.
 		if ($this->is_persistent_cookie_available()) {
@@ -152,7 +167,6 @@ class rc_persistent_login extends rcube_plugin
 	{
 		$this->authenticate_args = $args;
 		$this->roaming_claims = null;
-		$this->roaming_rotated = false;
 
 		// check for auth_token cookie.
 		if (!$this->is_persistent_cookie_available()) {
@@ -165,12 +179,13 @@ class rc_persistent_login extends rcube_plugin
 			$remembered = $this->session->resume(
 				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
 		}
+		catch (persistent_login_jwt_expired_exception $e) {
+			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_expired, $e->username);
+			$this->audit(persistent_login_audit_log_event_id::ev_session_rejected, $e->username);
+			return $args;
+		}
 		catch (persistent_login_jwt_subject_exception $e) {
-			$this->reject_persistent_cookie(
-				$e instanceof persistent_login_jwt_expired_exception
-					? persistent_login_audit_log_event_id::ev_session_expired
-					: persistent_login_audit_log_event_id::ev_session_error,
-				$e->username);
+			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error, $e->username);
 			return $args;
 		}
 		catch (persistent_login_jwt_exception $e) {
@@ -198,14 +213,13 @@ class rc_persistent_login extends rcube_plugin
 		$args['abort'] = false;
 		$this->authenticate_args = $args;
 		$this->roaming_claims = $remembered['roaming'];
-		$this->roaming_rotated = $remembered['rotated'];
 
 		return $args;
 	}
 
 	function login_after($args)
 	{
-		if ($this->roaming_claims !== null) {
+		if ($this->debug_enabled && $this->roaming_claims !== null) {
 			$this->audit(persistent_login_audit_log_event_id::ev_session_used, $this->authenticate_args['user']);
 		}
 		if ($this->roaming_claims !== null || rcube_utils::get_input_value('_plogin', rcube_utils::INPUT_POST)) {
@@ -220,11 +234,42 @@ class rc_persistent_login extends rcube_plugin
 		return $args;
 	}
 
+	function audit_mailbox_load($args)
+	{
+		if (($args['task'] ?? null) !== 'mail'
+			|| !in_array($args['action'] ?? '', array('', 'index'), true)
+			|| ($_SERVER['REQUEST_METHOD'] ?? null) !== 'GET'
+			|| !empty($_GET['_remote']) || !empty($_GET['_framed'])
+			|| !$this->is_persistent_cookie_available()
+		) {
+			return $args;
+		}
+
+		$user = rcmail::get_instance()->user;
+		if (empty($user->ID)) {
+			return $args;
+		}
+
+		try {
+			$remembered = $this->session->resume(
+				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
+		}
+		catch (persistent_login_jwt_exception | persistent_login_session_roaming_exception $e) {
+			error_log('rc_persistent_login: mailbox audit skipped: ' . $e->getMessage());
+			return $args;
+		}
+
+		if ($remembered['user'] === ($user->data['username'] ?? null)) {
+			$this->audit(persistent_login_audit_log_event_id::ev_session_used, $remembered['user']);
+		}
+
+		return $args;
+	}
+
 	function login_failed($args)
 	{
 		if ($this->roaming_claims !== null) {
 			$this->roaming_claims = null;
-			$this->roaming_rotated = false;
 			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error, $this->authenticate_args['user']);
 		}
 
@@ -337,9 +382,6 @@ class rc_persistent_login extends rcube_plugin
 		elseif ($this->roaming_claims === null) {
 			$this->audit(persistent_login_audit_log_event_id::ev_session_created, $username);
 		}
-		elseif ($this->roaming_rotated) {
-			$this->audit(persistent_login_audit_log_event_id::ev_session_refresh, $username);
-		}
 	}
 
 	/**
@@ -377,12 +419,18 @@ class rc_persistent_login extends rcube_plugin
 		if (headers_sent()) {
 			return false;
 		}
-		if (class_exists('rcube_utils')) {
-			rcube_utils::setcookie($name, $value, $exp);
-		} else {
-			rcmail::get_instance()->setcookie($name, $value, $exp);
-		}
-		return true;
+		return $this->send_cookie($name, $value, array(
+			'expires' => $exp,
+			'path' => '/',
+			'secure' => true,
+			'httponly' => true,
+			'samesite' => session_get_cookie_params()['samesite'],
+		));
+	}
+
+	protected function send_cookie(string $name, string $value, array $options): bool
+	{
+		return setcookie($name, $value, $options);
 	}
 
 	/**

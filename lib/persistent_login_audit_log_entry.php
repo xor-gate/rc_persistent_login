@@ -4,8 +4,8 @@ enum persistent_login_audit_log_event_id: string
 {
 	case ev_session_created = 'ev_session_created';
 	case ev_session_expired = 'ev_session_expired';
+	case ev_session_rejected = 'ev_session_rejected';
 	case ev_session_error = 'ev_session_error';
-	case ev_session_refresh = 'ev_session_refresh';
 	case ev_session_used = 'ev_session_used';
 	case ev_session_destroy = 'ev_session_destroy';
 }
@@ -16,7 +16,7 @@ final readonly class persistent_login_audit_log_entry implements JsonSerializabl
 		public persistent_login_audit_log_event_id $event_id,
 		public string $username,
 		public int $timestamp,
-		public array $context = array()
+		public array|string $context = array()
 	) {
 	}
 
@@ -28,7 +28,7 @@ final readonly class persistent_login_audit_log_entry implements JsonSerializabl
 			'timestamp' => $this->timestamp,
 		);
 		if ($this->context !== array()) {
-			$entry['context'] = (object) $this->context;
+			$entry['context'] = is_array($this->context) ? (object) $this->context : $this->context;
 		}
 		return $entry;
 	}
@@ -40,7 +40,7 @@ final readonly class persistent_login_audit_log_entry implements JsonSerializabl
 			|| !is_string($entry->event_id ?? null)
 			|| !is_string($entry->username ?? null)
 			|| !is_int($entry->timestamp ?? null)
-			|| (property_exists($entry, 'context') && !$entry->context instanceof stdClass)
+			|| (property_exists($entry, 'context') && !is_string($entry->context) && !$entry->context instanceof stdClass)
 		) {
 			throw new UnexpectedValueException('Invalid audit entry fields');
 		}
@@ -48,7 +48,10 @@ final readonly class persistent_login_audit_log_entry implements JsonSerializabl
 		if ($event_id === null) {
 			throw new UnexpectedValueException('Unknown audit event ID');
 		}
-		$context = isset($entry->context) ? json_decode($json, true, flags: JSON_THROW_ON_ERROR)['context'] : array();
+		$context = $entry->context ?? array();
+		if ($context instanceof stdClass) {
+			$context = json_decode($json, true, flags: JSON_THROW_ON_ERROR)['context'];
+		}
 		return new self($event_id, $entry->username, $entry->timestamp, $context);
 	}
 

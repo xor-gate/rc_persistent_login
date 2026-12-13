@@ -31,17 +31,20 @@ class PersistentLoginAuditLoggerTest extends TestCase
 		$records = array();
 		foreach (persistent_login_audit_log_event_id::cases() as $index => $event) {
 			$context = $index === 3 ? array('message' => str_repeat("é\n", 5000), 'detail' => array('ok' => true)) : array();
+			if ($event === persistent_login_audit_log_event_id::ev_session_used) {
+				$context = 'mailbox loaded';
+			}
 			$records[] = $entry = new persistent_login_audit_log_entry($event, "line\nbreak", $index, $context);
 			$this->logger->log($entry);
 		}
 		$lines = file($this->filename);
-		$this->assertCount(6, $lines);
+		$this->assertCount(count($records), $lines);
 		$this->assertSame(
 			array('event_id' => 'ev_session_created', 'username' => "line\nbreak", 'timestamp' => 0),
 			json_decode($lines[0], true, flags: JSON_THROW_ON_ERROR)
 		);
 		$this->assertIsObject(json_decode($lines[3], flags: JSON_THROW_ON_ERROR)->context);
-		$this->assertEquals(array_reverse(array_slice($records, -3)), $this->logger->log_fetch_last_entries(3));
+		$this->assertEquals(array_reverse(array_slice($records, -4)), $this->logger->log_fetch_last_entries(4));
 		$this->assertEquals(array_reverse($records), $this->logger->log_fetch_last_entries(99));
 	}
 

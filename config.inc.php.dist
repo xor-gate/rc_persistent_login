@@ -7,8 +7,8 @@
 // Must be a positive integer; invalid values fall back to the default (4320).
 $config['plogin_expire_time_min'] = 60 * 24 * 3;
 
-// The name of the persistent login cookie.
-$config['plogin_cookie_name'] = '_pt';
+// HTTPS-only cookie name. Custom names must start with "__Host-".
+$config['plogin_cookie_name'] = '__Host-plogin';
 
 // Secret used to derive the encryption key of the persistent login token (JWT).
 // At least 24 bytes, 32+ random bytes recommended, e.g. `openssl rand -base64 32`.
@@ -18,6 +18,10 @@ $config['plogin_secret'] = '';
 // Optional JSON Lines audit log. Use an absolute local path outside the web root.
 // Leave empty to disable auditing.
 $config['plogin_audit_log_file'] = '';
+
+// Log successful remembered sign-ins and validated mailbox page loads.
+// Requires plogin_audit_log_file to be set.
+$config['plogin_debug_enable'] = false;
 
 // ----------------------------------
 // IP BASED RESTRICTION

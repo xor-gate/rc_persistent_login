@@ -38,7 +38,9 @@ Add the plugin to the active plugins array in `<roundcube>/config/config.inc.php
 $config['plugins'] = array('rc_persistent_login');
 ```
 
-Thats it. No database is required.
+Persistent login requires HTTPS. Enable Roundcube's `force_https` to redirect
+HTTP requests, and configure Roundcube to recognize HTTPS if it terminates at
+a trusted reverse proxy. No database is required.
 
 ## How it works
 
@@ -76,10 +78,16 @@ the keys in Roundcube's main `config/config.inc.php`.
 | Key | Default | Unit | Description |
 |-----|---------|------|-------------|
 | `plogin_expire_time_min` | `4320` (3 days) | minutes | Lifetime of the persistent login cookie and token. Must be a positive integer; invalid values fall back to the default and an error is logged. |
-| `plogin_cookie_name` | `'_pt'` | | Name of the persistent login cookie. |
+| `plogin_cookie_name` | `'__Host-plogin'` | | Custom names must start with `__Host-` and have a nonempty suffix of letters, digits, dots, underscores or hyphens. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
 | `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
+| `plogin_debug_enable` | `false` | | Set to `true` to include `ev_session_used` in the audit log. Requires `plogin_audit_log_file`. |
 | `plogin_netmask_whitelist` | `array()` | | IPv4 CIDR list (e.g. `'10.0.0.0/8'`). When non-empty, the plugin is only active for clients in these ranges. |
+
+The persistent login cookie is always `Secure` and `HttpOnly`,
+with `Path=/`, no `Domain`, and Roundcube's session `SameSite` policy. This also
+applies when Roundcube is installed under a subpath. On upgrade, old cookie
+names such as `_pt` are ignored; users must sign in and opt in again.
 
 ### Secret and revoke issued tokens
 
@@ -110,16 +118,29 @@ failures are reported to PHP's error log without changing login behavior.
 
 | Event ID | Recorded when |
 |----------|---------------|
-| `ev_session_created` | An opt-in login schedules a new persistent cookie. |
-| `ev_session_used` | Remembered credentials lead to a successful sign-in. |
-| `ev_session_refresh` | A remembered sign-in reissues the cookie after roaming to a different IP. Same-IP reissues do not log a refresh. |
+| `ev_session_created` | An opt-in login schedules a new persistent cookie without using a valid remembered session, including after an expired token is rejected. |
+| `ev_session_used` | With debug enabled, remembered credentials lead to a successful sign-in, or a full mailbox page load (including a browser reload) validates a persistent token for the signed-in user. |
 | `ev_session_expired` | An authenticated, correctly scoped token fails its expiration check. |
+| `ev_session_rejected` | The expired token is rejected for sign-in. This is recorded alongside `ev_session_expired`. |
 | `ev_session_error` | A persistent login operation fails and the username is known. |
 | `ev_session_destroy` | Explicit logout schedules removal of an existing persistent cookie. This does not revoke copies of the token. |
 
 Events without a trustworthy username are skipped. Each JSON line contains
 `event_id`, `username`, and `timestamp` (integer Unix seconds), plus an
-optional `context` object.
+optional `context` string or object.
+
+Remembered sign-ins still renew the cookie. Debug checks on active mailbox
+page loads do not renew or remove the cookie or change the Roundcube session.
+Background requests such as keep-alives are not checked.
+
+If `ev_session_used` is missing, verify that `plogin_debug_enable` is the PHP
+boolean `true`, not the string `'true'`. Reload the main mailbox page over
+HTTPS with a valid persistent cookie for the signed-in user. Check the PHP
+error log if `plogin_audit_log_file` is set but no record is written.
+
+An expired token is never renewed. If the browser still presents it, the
+plugin removes it. If the browser has already discarded the expired cookie,
+there is no rejection to audit.
 
 The logger can also be used without Roundcube:
 
@@ -275,6 +296,7 @@ later (`GPL-3.0-or-later`). See [LICENSE.md](LICENSE.md).
  - `user_agent_sha256`: crypto hash of the whole 100-250+ bytes of user agent to save cookie data size
  - `session_id`: extra strong server side check if this is a valid session (optional)
  - `refresh_token`: token to refresh the session
+- Audit log webgui with button when username == is_admin via `plogin_admin_userlist` where usename is full valid email address
 
 [roundcube]: http://roundcube.net/
 [github-release]: https://github.com/xor-gate/rc_persistent_login/releases

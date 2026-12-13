@@ -18,10 +18,12 @@ class PersistentLoginPluginTest extends TestCase
 			'plugins' => array('rc_persistent_login'),
 			'plogin_secret' => self::SECRET,
 		);
-		rcube_utils::$cookies = array();
+		persistent_login_plugin_stub::$cookies = array();
 		$_COOKIE = array();
+		$_GET = array();
 		$_POST = array();
 		$_SERVER['REQUEST_METHOD'] = 'GET';
+		$_SERVER['HTTPS'] = 'on';
 		unset($_SERVER['HTTP_X_FORWARDED_FOR']);
 		$_SERVER['REMOTE_ADDR'] = '192.0.2.10';
 		$_SERVER['HTTP_USER_AGENT'] = 'Browser/1';
@@ -33,7 +35,7 @@ class PersistentLoginPluginTest extends TestCase
 
 	private function plugin()
 	{
-		$plugin = new rc_persistent_login();
+		$plugin = new persistent_login_plugin_stub();
 		$plugin->init();
 		return $plugin;
 	}
@@ -66,16 +68,25 @@ class PersistentLoginPluginTest extends TestCase
 
 	private function lastCookie()
 	{
-		$this->assertNotEmpty(rcube_utils::$cookies, 'no cookie was set');
-		return end(rcube_utils::$cookies);
+		$this->assertNotEmpty(persistent_login_plugin_stub::$cookies, 'no cookie was set');
+		return end(persistent_login_plugin_stub::$cookies);
 	}
 
 	private function assertCookieRemoved()
 	{
 		$cookie = $this->lastCookie();
-		$this->assertSame('_pt', $cookie['name']);
+		$this->assertSame('__Host-plogin', $cookie['name']);
 		$this->assertSame('', $cookie['value']);
 		$this->assertLessThan(time(), $cookie['exp']);
+		$this->assertHostCookieOptions($cookie);
+	}
+
+	private function assertHostCookieOptions(array $cookie): void
+	{
+		$this->assertSame(array(
+			'expires' => $cookie['exp'], 'path' => '/', 'secure' => true, 'httponly' => true,
+			'samesite' => session_get_cookie_params()['samesite'],
+		), $cookie['options']);
 	}
 
 	private function loginArgs()
@@ -91,6 +102,51 @@ class PersistentLoginPluginTest extends TestCase
 			array('template_object_loginform', 'startup', 'authenticate', 'login_after', 'login_failed', 'logout_after'),
 			array_keys($plugin->hooks));
 		$this->assertTrue($plugin->config_loaded);
+	}
+
+	public function testPluginDoesNotRegisterHooksOnHttp(): void
+	{
+		$_SERVER['HTTPS'] = 'off';
+		$this->assertSame(array(), $this->plugin()->hooks);
+	}
+
+	public function testLegacyConfiguredCookieIsIgnoredAndReplacedOnlyAfterOptIn(): void
+	{
+		rcmail::get_instance()->config->values['plogin_cookie_name'] = '_pt';
+		$_COOKIE['_pt'] = $this->jwt()->encode(array(
+			'sub' => 'alice@example.org', 'host' => 'imap.example.org',
+			'pwd' => $_SESSION['password'], 'exp' => time() + 3600,
+		) + $this->roamingClaims());
+		$plugin = $this->plugin();
+		$args = array('task' => 'login', 'action' => '');
+		$this->assertSame($args, $plugin->startup($args));
+		$this->assertSame($this->loginArgs(), $plugin->authenticate($this->loginArgs()));
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+		$_POST['_plogin'] = '1';
+		$plugin->login_after(array());
+		$this->assertSame('__Host-plogin', $this->lastCookie()['name']);
+	}
+
+	public function testHostCookieOverridesSessionScopeAndKeepsSameSite(): void
+	{
+		$original = session_get_cookie_params();
+		try {
+			$this->assertTrue(session_set_cookie_params(array(
+				'path' => '/webmail', 'domain' => 'example.org', 'samesite' => 'Strict',
+			)));
+			rcmail::get_instance()->config->values['plogin_cookie_name'] = '__Host-webmail';
+			$_POST['_plogin'] = '1';
+			$plugin = $this->plugin();
+			$plugin->authenticate($this->loginArgs());
+			$plugin->login_after(array());
+			$cookie = $this->lastCookie();
+			$this->assertSame('__Host-webmail', $cookie['name']);
+			$this->assertSame('Strict', $cookie['options']['samesite']);
+			$this->assertHostCookieOptions($cookie);
+		}
+		finally {
+			session_set_cookie_params($original);
+		}
 	}
 
 	public function testInitFallsBackToDesKey()
@@ -127,7 +183,7 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin->login_after(array('action' => null));
 
 		$cookie = $this->lastCookie();
-		$this->assertSame('_pt', $cookie['name']);
+		$this->assertSame('__Host-plogin', $cookie['name']);
 		$this->assertEqualsWithDelta(time() + 4320 * 60, $cookie['exp'], 5);
 		$this->assertStringNotContainsString('alice', $cookie['value']);
 		$this->assertStringNotContainsString('p@ss', $cookie['value']);
@@ -144,7 +200,7 @@ class PersistentLoginPluginTest extends TestCase
 	private function expiryForConfig($value)
 	{
 		rcmail::get_instance()->config->values['plogin_expire_time_min'] = $value;
-		rcube_utils::$cookies = array();
+		persistent_login_plugin_stub::$cookies = array();
 		$plugin = $this->plugin();
 		$plugin->authenticate($this->loginArgs());
 		$_POST['_plogin'] = '1';
@@ -174,7 +230,7 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin->authenticate($this->loginArgs());
 		$_POST['_ifpl'] = '1';
 		$plugin->login_after(array());
-		$this->assertSame(array(), rcube_utils::$cookies);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 	}
 
 	public function testLoginWithoutRememberMeSetsNoCookie()
@@ -182,7 +238,7 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin = $this->plugin();
 		$plugin->authenticate($this->loginArgs());
 		$plugin->login_after(array());
-		$this->assertSame(array(), rcube_utils::$cookies);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 	}
 
 	public function testMissingUserAgentPreventsCookieIssuance()
@@ -192,12 +248,12 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin->authenticate($this->loginArgs());
 		$_POST['_plogin'] = '1';
 		$plugin->login_after(array());
-		$this->assertSame(array(), rcube_utils::$cookies);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 	}
 
 	public function testAuthenticateWithValidCookieLogsIn()
 	{
-		$_COOKIE['_pt'] = $this->jwt()->encode(array(
+		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
 			'sub' => 'alice@example.org',
 			'host' => 'ssl://imap.example.org:993',
 			'pwd' => rcmail::get_instance()->encrypt('p@ss|word'),
@@ -212,7 +268,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertFalse($args['cookiecheck']);
 		$this->assertTrue($args['valid']);
 		$this->assertFalse($args['abort']);
-		$this->assertSame(array(), rcube_utils::$cookies);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 	}
 
 	public function testRememberedLoginRefreshesCookie()
@@ -225,7 +281,7 @@ class PersistentLoginPluginTest extends TestCase
 
 		// next visit: new request, cookie present, no form post.
 		$_POST = array();
-		$_COOKIE['_pt'] = $first;
+		$_COOKIE['__Host-plogin'] = $first;
 		$plugin = $this->plugin();
 		$args = $plugin->authenticate(array());
 		$this->assertSame('p@ss|word', $args['pass']);
@@ -244,20 +300,20 @@ class PersistentLoginPluginTest extends TestCase
 		$_POST['_plogin'] = '1';
 		$plugin->authenticate($this->loginArgs());
 		$plugin->login_after(array());
-		$_COOKIE['_pt'] = $this->lastCookie()['value'];
-		$initial = $this->jwt()->decode($_COOKIE['_pt']);
+		$_COOKIE['__Host-plogin'] = $this->lastCookie()['value'];
+		$initial = $this->jwt()->decode($_COOKIE['__Host-plogin']);
 
 		$_POST = array();
-		rcube_utils::$cookies = array();
+		persistent_login_plugin_stub::$cookies = array();
 		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
 		$_SERVER['HTTP_X_FORWARDED_FOR'] = $initial['roam_ipcurrent'];
 		$plugin = $this->plugin();
 		$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
-		$this->assertSame(array(), rcube_utils::$cookies);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 		$plugin->login_after(array());
 
-		$_COOKIE['_pt'] = $this->lastCookie()['value'];
-		$rotated = $this->jwt()->decode($_COOKIE['_pt']);
+		$_COOKIE['__Host-plogin'] = $this->lastCookie()['value'];
+		$rotated = $this->jwt()->decode($_COOKIE['__Host-plogin']);
 		$this->assertSame('2001:db8::10', $rotated['roam_ipcurrent']);
 		$this->assertSame($initial['roam_ipcurrent'], $rotated['roam_ipprevious']);
 		$this->assertSame($initial['roam_ua_hash'], $rotated['roam_ua_hash']);
@@ -268,7 +324,7 @@ class PersistentLoginPluginTest extends TestCase
 	#[DataProvider('userAgentMismatchNetworks')]
 	public function testUserAgentChangeRejectsAndExpiresCookie(string $ip): void
 	{
-		$_COOKIE['_pt'] = $this->jwt()->encode(array(
+		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
 			'sub' => 'alice@example.org',
 			'host' => 'imap.example.org',
 			'pwd' => $_SESSION['password'],
@@ -281,7 +337,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame($this->loginArgs(), $plugin->authenticate($this->loginArgs()));
 		$this->assertCookieRemoved();
 		$plugin->login_after(array());
-		$this->assertCount(1, rcube_utils::$cookies);
+		$this->assertCount(1, persistent_login_plugin_stub::$cookies);
 	}
 
 	public static function userAgentMismatchNetworks(): array
@@ -313,29 +369,30 @@ class PersistentLoginPluginTest extends TestCase
 		);
 
 		foreach ($tokens as $name => $token) {
-			rcube_utils::$cookies = array();
-			$_COOKIE['_pt'] = $token;
+			persistent_login_plugin_stub::$cookies = array();
+			$_COOKIE['__Host-plogin'] = $token;
 			$input = $this->loginArgs();
 			$plugin = $this->plugin();
 
 			$this->assertSame($input, $plugin->authenticate($input), $name);
 			$plugin->login_after(array());
-			$this->assertCount(1, rcube_utils::$cookies, $name);
+			$this->assertCount(1, persistent_login_plugin_stub::$cookies, $name);
 			$this->assertCookieRemoved();
 		}
 	}
 
 	public function testArrayCookieIsIgnored()
 	{
-		$_COOKIE['_pt'] = array('x');
+		$_COOKIE['__Host-plogin'] = array('x');
 		$plugin = $this->plugin();
-		$this->assertSame(array('action' => 'mail'), $plugin->startup(array('action' => 'mail')));
+		$args = array('task' => 'login', 'action' => '');
+		$this->assertSame($args, $plugin->startup($args));
 		$this->assertSame($this->loginArgs(), $plugin->authenticate($this->loginArgs()));
 	}
 
 	public function testFailedRememberedLoginExpiresCookie(): void
 	{
-		$_COOKIE['_pt'] = $this->jwt()->encode(array(
+		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
 			'sub' => 'alice@example.org',
 			'host' => 'imap.example.org',
 			'pwd' => $_SESSION['password'],
@@ -344,7 +401,7 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin = $this->plugin();
 		$auth = $plugin->authenticate($this->loginArgs());
 		$this->assertTrue($auth['valid']);
-		$this->assertSame(array(), rcube_utils::$cookies);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 
 		$args = array('user' => $auth['user'], 'host' => $auth['host']);
 		$this->assertSame($args, ($plugin->hooks['login_failed'])($args));
@@ -356,24 +413,25 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin = $this->plugin();
 		$plugin->authenticate($this->loginArgs());
 		($plugin->hooks['login_failed'])(array());
-		$this->assertSame(array(), rcube_utils::$cookies);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 	}
 
 	public function testLogoutRemovesCookie()
 	{
-		$_COOKIE['_pt'] = 'anything';
+		$_COOKIE['__Host-plogin'] = 'anything';
 		$this->assertSame(array('x' => 1), $this->plugin()->logout_after(array('x' => 1)));
 		$this->assertCookieRemoved();
 	}
 
-	public function testAuditsCreationUseRoamingRefreshAndExplicitLogout(): void
+	public function testAuditsCookieRenewalsAsUseOnly(): void
 	{
 		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
 		$_POST['_plogin'] = '1';
 		$plugin = $this->plugin();
 		$plugin->authenticate($this->loginArgs());
 		$plugin->login_after(array());
-		$_COOKIE['_pt'] = $this->lastCookie()['value'];
+		$_COOKIE['__Host-plogin'] = $this->lastCookie()['value'];
 		$_POST = array();
 
 		foreach (array('192.0.2.10', '2001:db8::10') as $ip) {
@@ -381,25 +439,109 @@ class PersistentLoginPluginTest extends TestCase
 			$plugin = $this->plugin();
 			$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
 			$plugin->login_after(array());
-			$_COOKIE['_pt'] = $this->lastCookie()['value'];
+			$renewed = $this->lastCookie()['value'];
+			$this->assertNotSame($_COOKIE['__Host-plogin'], $renewed);
+			$_COOKIE['__Host-plogin'] = $renewed;
 		}
 		$logout = array('user' => 'alice@example.org', 'host' => 'imap.example.org', 'lang' => 'en_US');
 		$this->assertSame($logout, $this->plugin()->logout_after($logout));
 		$this->assertCookieRemoved();
 		$_COOKIE = array();
 		$this->plugin()->logout_after($logout);
-		$_COOKIE['_pt'] = 'present';
+		$_COOKIE['__Host-plogin'] = 'present';
 		$this->plugin()->logout_after(array());
 
 		$entries = $logger->log_fetch_last_entries(10);
 		$this->assertSame(array(
 			persistent_login_audit_log_event_id::ev_session_destroy,
-			persistent_login_audit_log_event_id::ev_session_refresh,
 			persistent_login_audit_log_event_id::ev_session_used,
 			persistent_login_audit_log_event_id::ev_session_used,
 			persistent_login_audit_log_event_id::ev_session_created,
 		), array_column($entries, 'event_id'));
-		$this->assertSame(array_fill(0, 5, 'alice@example.org'), array_column($entries, 'username'));
+		$this->assertSame(array_fill(0, 4, 'alice@example.org'), array_column($entries, 'username'));
+	}
+
+	private function validMailboxToken(): string
+	{
+		return $this->jwt()->encode(array(
+			'sub' => 'alice@example.org', 'host' => 'imap.example.org',
+			'pwd' => $_SESSION['password'], 'exp' => time() + 3600,
+		) + $this->roamingClaims());
+	}
+
+	public function testAuditsMailboxReloadWithValidCookieOnlyWhenDebugEnabled(): void
+	{
+		$logger = $this->enableAudit();
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken();
+		$mail = array('task' => 'mail', 'action' => '');
+		$plugin = $this->plugin();
+		$this->assertArrayNotHasKey('ready', $plugin->hooks);
+		$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
+		$plugin->login_after(array());
+		$this->assertSame(array(), $logger->log_fetch_last_entries(10));
+
+		persistent_login_plugin_stub::$cookies = array();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = 'true';
+		$this->assertArrayNotHasKey('ready', $this->plugin()->hooks);
+
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
+		$plugin = $this->plugin();
+		$this->assertSame($mail, ($plugin->hooks['startup'])($mail));
+		$this->assertSame($mail, ($plugin->hooks['ready'])($mail));
+
+		$entries = $logger->log_fetch_last_entries(10);
+		$this->assertSame(array(persistent_login_audit_log_event_id::ev_session_used), array_column($entries, 'event_id'));
+		$this->assertSame('alice@example.org', $entries[0]->username);
+		$record = json_decode(trim(file_get_contents($this->audit_file)), true, flags: JSON_THROW_ON_ERROR);
+		$this->assertSame('ev_session_used', $record['event_id']);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+	}
+
+	public function testMailboxAuditReportsWriteFailureWhenAuditPathIsADirectory(): void
+	{
+		$this->enableAudit();
+		$config = rcmail::get_instance()->config;
+		$config->values['plogin_debug_enable'] = true;
+		$config->values['plogin_audit_log_file'] = dirname($this->audit_file);
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken();
+		$mail = array('task' => 'mail', 'action' => '');
+
+		$previous = ini_set('error_log', $this->audit_file);
+		try {
+			$ready = $this->plugin()->hooks['ready'];
+			$this->assertSame($mail, $ready($mail));
+			$this->assertStringContainsString('unable to write persistent login audit event (ev_session_used)',
+				file_get_contents($this->audit_file));
+			$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+		}
+		finally {
+			ini_set('error_log', $previous);
+		}
+	}
+
+	public function testMailboxAuditSkipsBackgroundRequestsAndUnusableCookies(): void
+	{
+		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
+		$claims = array(
+			'sub' => 'alice@example.org', 'host' => 'imap.example.org',
+			'pwd' => $_SESSION['password'], 'exp' => time() + 3600,
+		) + $this->roamingClaims();
+		$_COOKIE['__Host-plogin'] = $this->jwt()->encode($claims);
+		$ready = $this->plugin()->hooks['ready'];
+		$mail = array('task' => 'mail', 'action' => '');
+
+		$this->assertSame(array('action' => 'keep-alive') + $mail, $ready(array('action' => 'keep-alive') + $mail));
+		$_GET['_remote'] = '1';
+		$this->assertSame($mail, $ready($mail));
+		$_GET = array();
+		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array('sub' => 'other@example.org') + $claims);
+		$this->assertSame($mail, $ready($mail));
+		$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => time() - 7200)->encode(
+			array('exp' => time() - 3600) + $claims);
+		$this->assertSame($mail, $ready($mail));
+		$this->assertSame(array(), $logger->log_fetch_last_entries(10));
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 	}
 
 	public function testAuditsOnlyFailuresWithAVerifiedUsername(): void
@@ -418,11 +560,11 @@ class PersistentLoginPluginTest extends TestCase
 		);
 		$submitted = array('user' => 'untrusted@example.org') + $this->loginArgs();
 		foreach ($tokens as $token) {
-			$_COOKIE['_pt'] = $token;
+			$_COOKIE['__Host-plogin'] = $token;
 			$this->assertSame($submitted, $this->plugin()->authenticate($submitted));
 			$this->assertCookieRemoved();
 		}
-		$_COOKIE['_pt'] = $this->jwt()->encode(array('exp' => time() + 3600) + $claims);
+		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array('exp' => time() + 3600) + $claims);
 		$_SERVER['HTTP_USER_AGENT'] = 'Browser/2';
 		$this->assertSame($submitted, $this->plugin()->authenticate($submitted));
 		$this->assertCookieRemoved();
@@ -437,9 +579,41 @@ class PersistentLoginPluginTest extends TestCase
 			persistent_login_audit_log_event_id::ev_session_error,
 			persistent_login_audit_log_event_id::ev_session_error,
 			persistent_login_audit_log_event_id::ev_session_error,
+			persistent_login_audit_log_event_id::ev_session_rejected,
 			persistent_login_audit_log_event_id::ev_session_expired,
 		), array_column($entries, 'event_id'));
-		$this->assertSame(array_fill(0, 4, 'verified@example.org'), array_column($entries, 'username'));
+		$this->assertSame(array_fill(0, 5, 'verified@example.org'), array_column($entries, 'username'));
+	}
+
+	public function testAuditsCreationWhenManualLoginPresentsAnExpiredJwt(): void
+	{
+		$logger = $this->enableAudit();
+		$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => time() - 7200)->encode(array(
+			'sub' => 'alice@example.org', 'host' => 'imap.example.org',
+			'pwd' => $_SESSION['password'], 'exp' => time() - 3600,
+		) + $this->roamingClaims());
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$_POST['_plogin'] = '1';
+		$plugin = $this->plugin();
+		$submitted = array('user' => 'alice@example.org', 'pass' => 'form password', 'valid' => true) + $this->loginArgs();
+
+		$this->assertSame($submitted, $plugin->authenticate($submitted));
+		$this->assertCookieRemoved();
+		$expected = array(
+			persistent_login_audit_log_event_id::ev_session_rejected,
+			persistent_login_audit_log_event_id::ev_session_expired,
+		);
+		$this->assertSame($expected, array_column($logger->log_fetch_last_entries(10), 'event_id'));
+
+		$plugin->login_after(array());
+
+		$replacement = $this->lastCookie();
+		$this->assertSame('__Host-plogin', $replacement['name']);
+		$this->assertSame('alice@example.org', $this->jwt()->decode($replacement['value'])['sub']);
+		$entries = $logger->log_fetch_last_entries(10);
+		array_unshift($expected, persistent_login_audit_log_event_id::ev_session_created);
+		$this->assertSame($expected, array_column($entries, 'event_id'));
+		$this->assertSame('alice@example.org', $entries[0]->username);
 	}
 
 	public function testDisabledAndUnwritableAuditDoNotChangeCookieIssuance(): void
@@ -468,28 +642,30 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testStartupRedirectsGetWithCookieToLoginAndRestoresAction()
 	{
-		$_COOKIE['_pt'] = 'anything';
+		$_COOKIE['__Host-plogin'] = 'anything';
 		$plugin = $this->plugin();
 
-		$this->assertSame(array('action' => 'login'), $plugin->startup(array('action' => 'show')));
+		$this->assertSame(array('task' => 'login', 'action' => 'login'),
+			$plugin->startup(array('task' => 'login', 'action' => 'show')));
 		$this->assertSame(array('action' => 'show'), $plugin->login_after(array('action' => null)));
 	}
 
 	public function testStartupDoesNotRestoreKeepAlive()
 	{
-		$_COOKIE['_pt'] = 'anything';
+		$_COOKIE['__Host-plogin'] = 'anything';
 		$plugin = $this->plugin();
-		$plugin->startup(array('action' => 'keep-alive'));
+		$plugin->startup(array('task' => 'login', 'action' => 'keep-alive'));
 		$this->assertSame(array('action' => null), $plugin->login_after(array('action' => null)));
 	}
 
 	public function testStartupIgnoresNonGetAndMissingCookie()
 	{
 		$plugin = $this->plugin();
-		$this->assertSame(array('action' => 'show'), $plugin->startup(array('action' => 'show')));
+		$args = array('task' => 'login', 'action' => 'show');
+		$this->assertSame($args, $plugin->startup($args));
 
-		$_COOKIE['_pt'] = 'anything';
+		$_COOKIE['__Host-plogin'] = 'anything';
 		$_SERVER['REQUEST_METHOD'] = 'POST';
-		$this->assertSame(array('action' => 'show'), $plugin->startup(array('action' => 'show')));
+		$this->assertSame($args, $plugin->startup($args));
 	}
 }

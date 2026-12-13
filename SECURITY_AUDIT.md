@@ -26,7 +26,7 @@ unchanged.
 | PL-05 | Medium | No absolute lifetime: sliding expiry allows indefinite login | Open |
 | PL-06 | Medium | No server-side revocation of individual tokens | Accepted |
 | PL-07 | Medium | Stale cookie is not removed after a failed IMAP login | Fixed |
-| PL-08 | Low | Cookie not bound to host (`__Host-` prefix), cookie tossing / login CSRF | Open |
+| PL-08 | Low | Cookie not bound to host (`__Host-` prefix), cookie tossing / login CSRF | Fixed |
 | PL-09 | Low | IMAP `host` from cookie not checked against configured hosts | Open |
 | PL-10 | Low | Cookie removal silently skipped when headers are already sent | Fixed |
 | PL-11 | Low | Username written to error log | Fixed |
@@ -171,18 +171,16 @@ requests could retry the stale credentials automatically and trigger lockouts.
 supplied the login credentials from that cookie. Failed form logins do not
 trigger this cleanup.
 
-## PL-08: Cookie not host-bound / cookie tossing (Low, Open)
+## PL-08: Cookie not host-bound / cookie tossing (Low, Fixed)
 
-The cookie is set through `rcube_utils::setcookie()`, which sets `HttpOnly`,
-sets `Secure` under HTTPS, and applies Roundcube's `session_samesite` setting.
-The cookie name `_pt` has no `__Host-` prefix. An attacker controlling a
-sibling subdomain can set `_pt` for the parent domain with a valid token for
-the attacker's own account. The victim is then silently logged into the
-attacker's mailbox (login CSRF), and mail the victim composes ends up there.
+Previously, a sibling subdomain could set a parent-domain cookie under the
+unprefixed name used by the plugin.
 
-**Recommendation:** default the cookie name to `__Host-pt` (requires `Secure`,
-`Path=/`, no `Domain`) when Roundcube is served over HTTPS at the root path,
-and document `force_https`.
+**Fix:** persistent login runs only over HTTPS and defaults to `__Host-plogin`.
+Custom names must also start with `__Host-`. The login cookie always uses
+`Secure`, `HttpOnly`, `Path=/`, and no `Domain`, retaining
+Roundcube's `SameSite` policy. Legacy unprefixed cookies are ignored. Configure
+Roundcube's `force_https` to redirect HTTP requests.
 
 ## PL-09: IMAP host from cookie not validated (Low, Open)
 
