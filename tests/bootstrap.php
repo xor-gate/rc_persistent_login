@@ -3,8 +3,6 @@
  * Minimal Roundcube stubs so the plugin can be tested without Roundcube.
  */
 
-require_once __DIR__ . '/../vendor/autoload.php';
-
 class rcube_plugin
 {
 	public $task;

@@ -3,6 +3,8 @@
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/../lib/persistent_login_roaming.php';
+
 class PersistentLoginRoamingTest extends TestCase
 {
 	public function testOnlyAnIpChangeRotatesTheToken(): void

@@ -3,6 +3,8 @@
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/bootstrap.php';
+
 class PersistentLoginPluginTest extends TestCase
 {
 	const SECRET = 'plugin-secret-0123456789abcdefghijklmn';

@@ -10,8 +10,7 @@
  * @author insaneFactory, Manuel Freiholz
  * @website http://www.insanefactory.com/
 */
-require_once __DIR__ . '/lib/persistent_login_jwt.php';
-require_once __DIR__ . '/lib/persistent_login_roaming.php';
+require_once __DIR__ . '/lib/persistent_login_session.php';
 
 class rc_persistent_login extends rcube_plugin
 {
@@ -33,8 +32,7 @@ class rc_persistent_login extends rcube_plugin
 	// expire time of cookie/token (in minutes).
 	private $expire_time_min;
 
-	/** @var persistent_login_jwt */
-	private $jwt;
+	private persistent_login_session $session;
 
 	// temporary variable to hold the login information from "authenticate()" method
 	// to use it in a later called method (login_after())
@@ -93,7 +91,8 @@ class rc_persistent_login extends rcube_plugin
 			}
 		}
 		try {
-			$this->jwt = new persistent_login_jwt($secret, self::JWT_ISSUER, self::JWT_AUDIENCE);
+			$this->session = new persistent_login_session(
+				new persistent_login_jwt($secret, self::JWT_ISSUER, self::JWT_AUDIENCE));
 		}
 		catch (persistent_login_jwt_exception $e) {
 			// abort plugin initialization
@@ -144,19 +143,13 @@ class rc_persistent_login extends rcube_plugin
 
 		// --- identify user by cookie. ------------------------------------ //
 
-		$claims = $this->get_persistent_cookie();
-		if ($claims === null
-			|| !isset($claims['host'], $claims['pwd'])
-			|| !is_string($claims['host'])
-			|| !is_string($claims['pwd'])
-		) {
+		try {
+			$remembered = $this->session->resume(
+				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
+		}
+		catch (persistent_login_jwt_exception $e) {
 			$this->unset_persistent_cookie();
 			return $args;
-		}
-
-		try {
-			$roaming_claims = persistent_login_roaming::advance(
-				$claims, $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
 		}
 		catch (persistent_login_roaming_exception | \Random\RandomException $e) {
 			error_log('rc_persistent_login: remembered login rejected: ' . $e->getMessage());
@@ -164,21 +157,21 @@ class rc_persistent_login extends rcube_plugin
 			return $args;
 		}
 
-		$password = rcmail::get_instance()->decrypt($claims['pwd']);
+		$password = rcmail::get_instance()->decrypt($remembered['encrypted_password']);
 		if (!is_string($password) || $password === '') {
 			$this->unset_persistent_cookie();
 			return $args;
 		}
 
 		// set login data.
-		$args['user'] = $claims['sub'];
+		$args['user'] = $remembered['user'];
 		$args['pass'] = $password;
-		$args['host'] = $claims['host'];
+		$args['host'] = $remembered['host'];
 		$args['cookiecheck'] = false;
 		$args['valid'] = true;
 		$args['abort'] = false;
 		$this->authenticate_args = $args;
-		$this->roaming_claims = $roaming_claims;
+		$this->roaming_claims = $remembered['roaming'];
 
 		return $args;
 	}
@@ -239,21 +232,6 @@ class rc_persistent_login extends rcube_plugin
 	///////////////////////////////////////////////////////////////////////////
 
 	/**
-	 * Decrypts and validates the JWT stored in the cookie.
-	 *
-	 * @return array|null the validated claims, or null if invalid.
-	 */
-	function get_persistent_cookie()
-	{
-		try {
-			return $this->jwt->decode($_COOKIE[$this->cookie_name]);
-		}
-		catch (persistent_login_jwt_exception $e) {
-			return null;
-		}
-	}
-
-	/**
 	 * Sets a new or updates the current persistent cookie to be used on the
 	 * next auto-login.
 	 */
@@ -285,15 +263,10 @@ class rc_persistent_login extends rcube_plugin
 		$expires = time() + $this->expire_time_min * 60;
 
 		try {
-			$roaming_claims = $this->roaming_claims ?? persistent_login_roaming::initialize(
-				$_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
 			// the password is kept in Roundcube's session encryption format.
-			$token = $this->jwt->encode(array(
-				'sub' => (string) $rcmail->user->data['username'],
-				'host' => (string) $host,
-				'pwd' => (string) $_SESSION['password'],
-				'exp' => $expires,
-			) + $roaming_claims);
+			$token = $this->session->issue(
+				(string) $rcmail->user->data['username'], (string) $host, (string) $_SESSION['password'],
+				$expires, $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null, $this->roaming_claims);
 		}
 		catch (persistent_login_jwt_exception | persistent_login_roaming_exception | \Random\RandomException $e) {
 			error_log('unable to create persistent login token: ' . $e->getMessage());

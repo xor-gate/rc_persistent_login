@@ -3,6 +3,8 @@
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/../lib/persistent_login_jwt.php';
+
 class PersistentLoginJwtTest extends TestCase
 {
 	const SECRET = 'test-secret-0123456789abcdefghijklmnop';
