@@ -60,6 +60,30 @@ class PersistentLoginAuditLoggerTest extends TestCase
 		$this->logger->log_fetch_last_entries(-1);
 	}
 
+	public function testRoundTripsNewestExactUsernameMatchesAcrossChunks(): void
+	{
+		$event = persistent_login_audit_log_event_id::ev_session_used;
+		$first = new persistent_login_audit_log_entry(persistent_login_audit_log_event_id::ev_session_created, 'alice', 1);
+		$second = new persistent_login_audit_log_entry($event, 'alice', 2, array('detail' => str_repeat('x', 17000)));
+		$other = new persistent_login_audit_log_entry($event, 'Alice', 3);
+		$third = new persistent_login_audit_log_entry(persistent_login_audit_log_event_id::ev_session_destroy, 'alice', 4);
+		foreach (array(
+			$first,
+			$second,
+			$other,
+			$third,
+			new persistent_login_audit_log_entry($event, 'alice@example.org', 5),
+		) as $entry) {
+			$this->logger->log($entry);
+		}
+
+		$reader = new persistent_login_audit_logger($this->filename);
+		$this->assertEquals(array($third, $second), $reader->log_fetch_last_entries(2, 'alice'));
+		$this->assertEquals(array($third, $second, $first), $reader->log_fetch_last_entries(10, 'alice'));
+		$this->assertEquals(array($other), $reader->log_fetch_last_entries(10, 'Alice'));
+		$this->assertSame(array(), $reader->log_fetch_last_entries(10, 'bob'));
+	}
+
 	public function testCorruptionOutsideTheRequestedTailDoesNotPreventReading(): void
 	{
 		file_put_contents($this->filename, "[]\n");

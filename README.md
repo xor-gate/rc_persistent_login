@@ -142,7 +142,10 @@ An expired token is never renewed. If the browser still presents it, the
 plugin removes it. If the browser has already discarded the expired cookie,
 there is no rejection to audit.
 
-The logger can also be used without Roundcube:
+The logger can also be used without Roundcube. Pass an optional second
+argument to `log_fetch_last_entries()`, such as `'alice@example.org'`, to
+fetch the newest entries for that exact, case-sensitive username. The limit
+counts matching entries, not all entries scanned.
 
 ```php
 require_once 'lib/persistent_login_audit_logger.php';

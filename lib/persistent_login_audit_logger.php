@@ -33,8 +33,11 @@ final class persistent_login_audit_logger
 		}
 	}
 
-	/** @return list<persistent_login_audit_log_entry> */
-	public function log_fetch_last_entries(int $limit): array
+	/**
+	 * @param ?string $username Exact username to match, or null for all users.
+	 * @return list<persistent_login_audit_log_entry> Newest matching entries first.
+	 */
+	public function log_fetch_last_entries(int $limit, ?string $username = null): array
 	{
 		if ($limit < 0) {
 			throw new InvalidArgumentException('Audit log limit cannot be negative');
@@ -73,15 +76,21 @@ final class persistent_login_audit_logger
 				$parts = explode("\n", $chunk);
 				for ($i = count($parts) - 1; $i > 0; --$i) {
 					$fragments[] = $parts[$i];
-					$entries[] = persistent_login_audit_log_entry::fromJson(implode(array_reverse($fragments)));
-					if (count($entries) === $limit) {
-						return $entries;
+					$entry = persistent_login_audit_log_entry::fromJson(implode(array_reverse($fragments)));
+					if ($username === null || $entry->username === $username) {
+						$entries[] = $entry;
+						if (count($entries) === $limit) {
+							return $entries;
+						}
 					}
 					$fragments = array();
 				}
 				$fragments[] = $parts[0];
 			}
-			$entries[] = persistent_login_audit_log_entry::fromJson(implode(array_reverse($fragments)));
+			$entry = persistent_login_audit_log_entry::fromJson(implode(array_reverse($fragments)));
+			if ($username === null || $entry->username === $username) {
+				$entries[] = $entry;
+			}
 			return $entries;
 		}
 		finally {
