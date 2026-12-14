@@ -187,6 +187,14 @@ pseudonymous cookie identifier, not a physical device ID or anonymous data.
 Rotating the effective plugin secret also changes the HMAC key and makes
 tokens issued with the previous secret unusable.
 
+To find your current browser's ID, open **Settings → Preferences →
+Persistent Login**. This read-only section shows the same `client_id` as the
+audit log, even when audit logging and debug mode are off. It requires a
+valid, unexpired remembered cookie for the signed-in account and IMAP
+server. If there is no usable ID (for example, an older cookie that has not
+been reissued), the section says it is unavailable. Viewing the section
+does not renew the cookie or write an audit event.
+
 When a validated token is used from a different IP address, an additional
 `ev_session_used` event has the context `ip address changed` (with debug
 enabled). The plugin replaces the old cookie with one containing updated
@@ -367,6 +375,7 @@ later (`GPL-3.0-or-later`). See [LICENSE.md](LICENSE.md).
  - `session_id`: extra strong server side check if this is a valid session (optional)
  - `refresh_token`: token to refresh the session
 - Audit log webgui with button when username == is_admin via `plogin_admin_userlist` where usename is full valid email address
+- Force `__Host-` cookie prefix from config file and default to `plogin` when unset
 
 [roundcube]: http://roundcube.net/
 [github-release]: https://github.com/xor-gate/rc_persistent_login/releases

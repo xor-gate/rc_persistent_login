@@ -100,7 +100,7 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin = $this->plugin();
 		$this->assertSame(
 			array('template_object_loginform', 'startup', 'unauthenticated', 'authenticate', 'login_after', 'login_failed',
-				'logout_after', 'keep_alive', 'refresh'),
+				'logout_after', 'keep_alive', 'refresh', 'preferences_sections_list', 'preferences_list'),
 			array_keys($plugin->hooks));
 		$this->assertTrue($plugin->config_loaded);
 	}
@@ -109,6 +109,86 @@ class PersistentLoginPluginTest extends TestCase
 	{
 		$_SERVER['HTTPS'] = 'off';
 		$this->assertSame(array(), $this->plugin()->hooks);
+	}
+
+	public function testPreferencesShowOnlyCurrentClientIdWithoutSideEffects(): void
+	{
+		$logger = $this->enableAudit();
+		$rcmail = rcmail::get_instance();
+		$rcmail->config->values['plogin_cookie_name'] = '__Host-test-plogin';
+		$_POST['_plogin'] = '1';
+		$plugin = $this->plugin();
+		$plugin->authenticate($this->loginArgs());
+		$plugin->login_after(array());
+		$cookie = $this->lastCookie();
+		$entries = $logger->log_fetch_last_entries(10);
+		$this->assertCount(1, $entries);
+		$this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $entries[0]->client_id);
+
+		$_POST = array();
+		$_COOKIE[$cookie['name']] = $cookie['value'];
+		$_SESSION += array('user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993);
+		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
+		$prefs = array('section' => 'plogin_persistent_login', 'blocks' => array(), 'current' => 'plogin_persistent_login');
+		persistent_login_plugin_stub::$cookies = array();
+
+		foreach (array($this->audit_file, '') as $log_file) {
+			$rcmail->config->values['plogin_audit_log_file'] = $log_file;
+			$plugin = $this->plugin();
+			$sections = ($plugin->hooks['preferences_sections_list'])(array('list' => array(), 'cols' => array('section')));
+			$this->assertSame('Persistent Login', $sections['list']['plogin_persistent_login']['section']);
+			$list = $plugin->hooks['preferences_list'];
+			$other = array('section' => 'general') + $prefs;
+			$this->assertSame($other, $list($other));
+			$discovered = $list(array('current' => null) + $prefs);
+			$this->assertSame('No remembered client ID available.',
+				$discovered['blocks']['plogin_persistent_login']['options']['plogin_client_id']['content']);
+			$shown = $list($prefs);
+			$this->assertSame(array('title' => 'Client ID', 'content' => $entries[0]->client_id),
+				$shown['blocks']['plogin_persistent_login']['options']['plogin_client_id']);
+			$this->assertArrayNotHasKey('preferences_save', $plugin->hooks);
+		}
+
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+		$this->assertEquals($entries, $logger->log_fetch_last_entries(10));
+	}
+
+	public function testPreferencesHideUnavailableOrUnverifiedClientId(): void
+	{
+		$logger = $this->enableAudit();
+		$plugin = $this->plugin();
+		($plugin->hooks['preferences_sections_list'])(array('list' => array()));
+		$list = $plugin->hooks['preferences_list'];
+		$prefs = array('section' => 'plogin_persistent_login', 'blocks' => array(), 'current' => 'plogin_persistent_login');
+		$active = $_SESSION + array('user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993);
+		$now = time();
+		$claims = array(
+			'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org', 'pwd' => $_SESSION['password'],
+			'exp' => $now + 3600, 'audit_salt' => bin2hex(random_bytes(32)),
+		) + $this->roamingClaims();
+		$valid = $this->jwt()->encode($claims);
+		$legacy = $claims;
+		unset($legacy['audit_salt']);
+
+		foreach (array(
+			'missing cookie' => array(null, $active),
+			'invalid cookie' => array('invalid', $active),
+			'legacy cookie' => array($this->jwt()->encode($legacy), $active),
+			'expired within clock leeway' => array(
+				$this->jwt(self::SECRET, fn () => $now - 120)->encode(array('exp' => $now - 1) + $claims), $active),
+			'no web session' => array($valid, array('user_id' => null) + $active),
+			'wrong account' => array($this->jwt()->encode(array('sub' => 'other@example.org') + $claims), $active),
+			'wrong IMAP endpoint' => array($valid, array('storage_port' => 999) + $active),
+		) as $case => [$cookie, $session]) {
+			$_COOKIE = $cookie === null ? array() : array('__Host-plogin' => $cookie);
+			$_SESSION = $session;
+			$result = $list($prefs);
+			$this->assertSame('No remembered client ID available.',
+				$result['blocks']['plogin_persistent_login']['options']['plogin_client_id']['content'], $case);
+		}
+
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+		$this->assertSame(array(), $logger->log_fetch_last_entries(10));
 	}
 
 	public function testLegacyConfiguredCookieIsIgnoredAndReplacedOnlyAfterOptIn(): void

@@ -8,6 +8,7 @@ class rcube_plugin
 	public $task;
 	public $hooks = array();
 	public $config_loaded = false;
+	private array $labels = array();
 
 	public function __construct($api = null)
 	{
@@ -26,6 +27,14 @@ class rcube_plugin
 
 	public function add_texts($dir, $add2client = false)
 	{
+		$labels = array();
+		require __DIR__ . '/../' . $dir . '/en_US.inc';
+		$this->labels += $labels;
+	}
+
+	public function gettext($name)
+	{
+		return $this->labels[$name] ?? $name;
 	}
 
 	public function include_stylesheet($fn)
