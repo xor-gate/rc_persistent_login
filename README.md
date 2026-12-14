@@ -144,7 +144,25 @@ failures are reported to PHP's error log without changing login behavior.
 
 Events without a trustworthy username are skipped. Each JSON line contains
 `event_id`, `username`, and `timestamp` (integer Unix seconds), plus an
-optional `context` string or object.
+optional `context` string or object. Older records remain readable without
+migration.
+
+Events associated with a verified remembered browser can also contain
+`client_id`, a 32-character lowercase hex string. It comes from HMAC-SHA-256
+using a key derived from the effective plugin secret and a 256-bit random salt
+stored only in the encrypted token. The log contains neither the salt nor
+the raw IP or User-Agent. This field does not require debug mode; the existing
+rules for which events are logged still apply.
+
+The ID stays the same through remembered sign-ins, renewals, and IP changes.
+Separate browser sessions get different IDs, even with the same username and
+User-Agent. Logging out, clearing the cookie, or letting it expire means the
+next opt-in gets a new ID. An older valid copy of the cookie still carries the
+same ID. Existing tokens acquire an ID on their next successful reissue;
+events without a verified identifier simply omit the field. This is a
+pseudonymous cookie identifier, not a physical device ID or anonymous data.
+Rotating the effective plugin secret also changes the HMAC key and makes
+tokens issued with the previous secret unusable.
 
 When a validated token is used from a different IP address, an additional
 `ev_session_used` event has the context `ip address changed` (with debug

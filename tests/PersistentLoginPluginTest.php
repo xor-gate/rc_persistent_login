@@ -434,6 +434,8 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin->authenticate($this->loginArgs());
 		$plugin->login_after(array());
 		$_COOKIE['__Host-plogin'] = $this->lastCookie()['value'];
+		$salt = $this->jwt()->decode($_COOKIE['__Host-plogin'])['audit_salt'];
+		$this->assertMatchesRegularExpression('/\A[0-9a-f]{64}\z/', $salt);
 		$_POST = array();
 
 		foreach (array('192.0.2.10', '2001:db8::10', '2001:db8::10') as $ip) {
@@ -443,6 +445,7 @@ class PersistentLoginPluginTest extends TestCase
 			$plugin->login_after(array());
 			$renewed = $this->lastCookie()['value'];
 			$this->assertNotSame($_COOKIE['__Host-plogin'], $renewed);
+			$this->assertSame($salt, $this->jwt()->decode($renewed)['audit_salt']);
 			$_COOKIE['__Host-plogin'] = $renewed;
 		}
 		$logout = array('user' => 'alice@example.org', 'host' => 'imap.example.org', 'lang' => 'en_US');
@@ -466,11 +469,28 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array_fill(0, 7, 'alice@example.org'), array_column($entries, 'username'));
 		$this->assertSame(array(array(), array(), array(), 'ip address changed', array(), array(), array()),
 			array_column($entries, 'context'));
+		$client_id = $entries[0]->client_id;
+		$this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $client_id);
+		$key = hash_hkdf('sha256', self::SECRET, 32, 'rc_persistent_login/audit-client-id/v1');
+		$this->assertSame(substr(hash_hmac('sha256', hex2bin($salt), $key), 0, 32), $client_id);
+		$this->assertSame(array_fill(0, 7, $client_id), array_column($entries, 'client_id'));
+		$this->assertStringNotContainsString($salt, file_get_contents($this->audit_file));
+
+		$_COOKIE = array();
+		$_POST['_plogin'] = '1';
+		$_SERVER['REMOTE_ADDR'] = '192.0.2.10';
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = false;
+		$plugin = $this->plugin();
+		$plugin->authenticate($this->loginArgs());
+		$plugin->login_after(array());
+		$new_entry = $logger->log_fetch_last_entries(1)[0];
+		$this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $new_entry->client_id);
+		$this->assertNotSame($client_id, $new_entry->client_id);
 	}
 
-	private function validMailboxToken(): string
+	private function validMailboxToken(array $claims = array()): string
 	{
-		return $this->jwt()->encode(array(
+		return $this->jwt()->encode($claims + array(
 			'sub' => 'alice@example.org', 'host' => 'imap.example.org',
 			'pwd' => $_SESSION['password'], 'exp' => time() + 3600,
 		) + $this->roamingClaims());
@@ -531,7 +551,7 @@ class PersistentLoginPluginTest extends TestCase
 	{
 		$logger = $this->enableAudit();
 		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
-		$_COOKIE['__Host-plogin'] = $this->validMailboxToken();
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken(array('audit_salt' => bin2hex(random_bytes(32))));
 		$old = $this->jwt()->decode($_COOKIE['__Host-plogin']);
 		$_SESSION['password'] = 'different-session-password';
 		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
@@ -550,9 +570,11 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertHostCookieOptions($cookie);
 		$this->assertSame($old['exp'], $cookie['exp']);
 		$renewed = $this->jwt()->decode($cookie['value']);
-		foreach (array('sub', 'host', 'pwd', 'exp', 'roam_ua_hash') as $claim) {
+		foreach (array('sub', 'host', 'pwd', 'exp', 'roam_ua_hash', 'audit_salt') as $claim) {
 			$this->assertSame($old[$claim], $renewed[$claim], $claim);
 		}
+		$this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $entries[0]->client_id);
+		$this->assertSame(array_fill(0, 3, $entries[0]->client_id), array_column($entries, 'client_id'));
 		$this->assertSame('2001:db8::10', $renewed['roam_ipcurrent']);
 		$this->assertSame($old['roam_ipcurrent'], $renewed['roam_ipprevious']);
 		$this->assertNotSame($old['roam_rtok'], $renewed['roam_rtok']);
@@ -569,6 +591,38 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame($mail, $ready($mail));
 		$this->assertCount(4, $logger->log_fetch_last_entries(10));
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+	}
+
+	#[DataProvider('tokensWithoutUsableAuditSalt')]
+	public function testExistingCookieWithoutUsableSaltGetsAnIdOnlyOnReissue(array $claims): void
+	{
+		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken($claims);
+		$mail = array('task' => 'mail', 'action' => '');
+		$plugin = $this->plugin();
+		$plugin->audit_mailbox_load($mail);
+		$this->assertNull($logger->log_fetch_last_entries(1)[0]->client_id);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+
+		$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
+		$plugin->login_after(array());
+		$_COOKIE['__Host-plogin'] = $this->lastCookie()['value'];
+		$this->plugin()->audit_mailbox_load($mail);
+		$this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $logger->log_fetch_last_entries(1)[0]->client_id);
+
+		$this->plugin()->logout_after(array('user' => 'other@example.org'));
+		$logout = $logger->log_fetch_last_entries(1)[0];
+		$this->assertSame(persistent_login_audit_log_event_id::ev_session_destroy, $logout->event_id);
+		$this->assertNull($logout->client_id);
+	}
+
+	public static function tokensWithoutUsableAuditSalt(): array
+	{
+		return array(
+			'legacy' => array(array()),
+			'malformed' => array(array('audit_salt' => str_repeat('A', 64))),
+		);
 	}
 
 	public function testIpChangeOnRememberedLoginReplacesCookieOnce(): void
@@ -842,6 +896,7 @@ class PersistentLoginPluginTest extends TestCase
 		$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => $issued_at)->encode(array(
 			'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org',
 			'pwd' => $_SESSION['password'], 'exp' => $issued_at + $lifetime * 60,
+			'audit_salt' => bin2hex(random_bytes(32)),
 		) + $roaming);
 		return array($this->plugin()->hooks[$hook], $roaming);
 	}
@@ -859,6 +914,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array(), $logger->log_fetch_last_entries(10));
 
 		[$renew, $roaming] = $this->seedRenewal($lifetime, $threshold + 5, $hook);
+		$salt = $this->jwt()->decode($_COOKIE['__Host-plogin'])['audit_salt'];
 		if ($move) {
 			$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
 		}
@@ -872,6 +928,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertLessThanOrEqual(time() + $lifetime * 60, $claims['exp']);
 		$this->assertSame('ssl://imap.example.org', $claims['host']);
 		$this->assertSame($_SESSION['password'], $claims['pwd']);
+		$this->assertSame($salt, $claims['audit_salt']);
 		if ($move) {
 			$this->assertSame('192.0.2.10', $claims['roam_ipprevious']);
 			$this->assertSame('2001:db8::10', $claims['roam_ipcurrent']);
@@ -889,6 +946,8 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame($expected, array_column($entries, 'event_id'));
 		$this->assertSame('alice@example.org', $entries[0]->username);
 		$this->assertSame(array('ip_changed' => $move), $entries[0]->context);
+		$this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $entries[0]->client_id);
+		$this->assertSame(array_fill(0, count($expected), $entries[0]->client_id), array_column($entries, 'client_id'));
 	}
 
 	public static function renewalCadences(): array

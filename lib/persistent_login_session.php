@@ -17,7 +17,7 @@ class persistent_login_session
 	{
 	}
 
-	/** @return array{user: string, host: string, encrypted_password: string, issued_at: int, expires: int, roaming: array, rotated: bool} */
+	/** @return array{user: string, host: string, encrypted_password: string, issued_at: int, expires: int, roaming: array, rotated: bool, audit_salt: ?string} */
 	public function resume(string $token, mixed $ip, mixed $user_agent): array
 	{
 		$claims = $this->jwt->decode($token);
@@ -32,6 +32,7 @@ class persistent_login_session
 			throw new persistent_login_session_roaming_exception($claims['sub'], $e);
 		}
 
+		$salt = $claims['audit_salt'] ?? null;
 		return array(
 			'user' => $claims['sub'],
 			'host' => $claims['host'],
@@ -40,6 +41,7 @@ class persistent_login_session
 			'expires' => $claims['exp'],
 			'roaming' => $roaming,
 			'rotated' => $roaming['roam_rtok'] !== $claims['roam_rtok'],
+			'audit_salt' => is_string($salt) && preg_match('/\A[0-9a-f]{64}\z/', $salt) ? $salt : null,
 		);
 	}
 
@@ -50,13 +52,15 @@ class persistent_login_session
 		int $expires,
 		mixed $ip,
 		mixed $user_agent,
-		?array $roaming = null
+		?array $roaming = null,
+		?string $audit_salt = null
 	): string {
 		return $this->jwt->encode(array(
 			'sub' => $user,
 			'host' => $host,
 			'pwd' => $encrypted_password,
 			'exp' => $expires,
-		) + ($roaming ?? persistent_login_roaming::initialize($ip, $user_agent)));
+		) + ($audit_salt === null ? array() : array('audit_salt' => $audit_salt))
+			+ ($roaming ?? persistent_login_roaming::initialize($ip, $user_agent)));
 	}
 }

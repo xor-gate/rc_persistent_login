@@ -17,7 +17,8 @@ final readonly class persistent_login_audit_log_entry implements JsonSerializabl
 		public persistent_login_audit_log_event_id $event_id,
 		public string $username,
 		public int $timestamp,
-		public array|string $context = array()
+		public array|string $context = array(),
+		public ?string $client_id = null
 	) {
 	}
 
@@ -31,6 +32,9 @@ final readonly class persistent_login_audit_log_entry implements JsonSerializabl
 		if ($this->context !== array()) {
 			$entry['context'] = is_array($this->context) ? (object) $this->context : $this->context;
 		}
+		if ($this->client_id !== null) {
+			$entry['client_id'] = $this->client_id;
+		}
 		return $entry;
 	}
 
@@ -42,6 +46,8 @@ final readonly class persistent_login_audit_log_entry implements JsonSerializabl
 			|| !is_string($entry->username ?? null)
 			|| !is_int($entry->timestamp ?? null)
 			|| (property_exists($entry, 'context') && !is_string($entry->context) && !$entry->context instanceof stdClass)
+			|| (property_exists($entry, 'client_id')
+				&& (!is_string($entry->client_id) || !preg_match('/\A[0-9a-f]{32}\z/', $entry->client_id)))
 		) {
 			throw new UnexpectedValueException('Invalid audit entry fields');
 		}
@@ -53,7 +59,7 @@ final readonly class persistent_login_audit_log_entry implements JsonSerializabl
 		if ($context instanceof stdClass) {
 			$context = json_decode($json, true, flags: JSON_THROW_ON_ERROR)['context'];
 		}
-		return new self($event_id, $entry->username, $entry->timestamp, $context);
+		return new self($event_id, $entry->username, $entry->timestamp, $context, $entry->client_id ?? null);
 	}
 
 	public function format_relative_time(?int $now = null): string
