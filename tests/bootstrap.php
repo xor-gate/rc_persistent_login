@@ -53,12 +53,24 @@ class rcube_user_stub
 	public $data = array('username' => 'alice@example.org');
 }
 
+class rcube_output_stub
+{
+	public array $redirects = array();
+
+	public function redirect(array $params, int $delay, bool $secure): void
+	{
+		$this->redirects[] = $params;
+	}
+}
+
 class rcmail
 {
 	private static $instance;
 
 	public $config;
 	public $user;
+	public $task = 'mail';
+	public rcube_output_stub $output;
 
 	public static function get_instance()
 	{
@@ -73,6 +85,7 @@ class rcmail
 		self::$instance = new self();
 		self::$instance->config = new rcube_config_stub();
 		self::$instance->user = new rcube_user_stub();
+		self::$instance->output = new rcube_output_stub();
 	}
 
 	// Reversible fake of Roundcube's session encryption.
@@ -107,6 +120,24 @@ class rcube_utils
 	public static function get_input_value($fname, $source)
 	{
 		return isset($_POST[$fname]) ? $_POST[$fname] : null;
+	}
+
+	public static function parse_host(string $host): string
+	{
+		return $host;
+	}
+
+	public static function parse_host_uri(string $uri, int $plain_port, int $ssl_port): array
+	{
+		$url = parse_url($uri);
+		$scheme = $url['scheme'] ?? null;
+		return array($url['host'] ?? $uri, $scheme, $url['port'] ??
+			(in_array($scheme, array('ssl', 'imaps'), true) ? $ssl_port : $plain_port));
+	}
+
+	public static function idn_to_ascii(string $host): string
+	{
+		return $host;
 	}
 }
 

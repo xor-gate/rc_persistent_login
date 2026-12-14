@@ -51,6 +51,22 @@ the password (still additionally encrypted with Roundcube's `des_key`), and
 standard `iss`, `aud`, `iat`, `nbf`, `exp` and `jti` claims. On the next visit
 the token is decrypted, validated and used to log the user in again.
 
+### Session timeout and sliding expiry
+
+Roundcube's `session_lifetime` controls its own web session, independently of
+the persistent cookie. If Roundcube rejects a stale web session during a normal
+GET, the plugin redirects to sign-in and tries the remembered cookie. Background
+requests use Roundcube's normal session-expired handling.
+
+The cookie and token both expire `plogin_expire_time_min` minutes after issuance
+(three days by default). A successful remembered sign-in starts a new lifetime.
+An authenticated keep-alive or refresh can also start a new lifetime once the
+token is at least 24 hours old or halfway through its lifetime, whichever comes
+first. This requires an unexpired token for the same account and IMAP endpoint;
+it does not create a cookie for users who did not opt in. Renewal happens on the
+next eligible request, not on a timer of its own. If the cookie expires first,
+the user must sign in again to opt in.
+
 ### Roaming between networks
 
 Remembered logins support switching networks by default. If the User-Agent is
@@ -77,7 +93,7 @@ the keys in Roundcube's main `config/config.inc.php`.
 
 | Key | Default | Unit | Description |
 |-----|---------|------|-------------|
-| `plogin_expire_time_min` | `4320` (3 days) | minutes | Lifetime of the persistent login cookie and token. Must be a positive integer; invalid values fall back to the default and an error is logged. |
+| `plogin_expire_time_min` | `4320` (3 days) | minutes | Sliding lifetime of the persistent login cookie and token, separate from Roundcube's `session_lifetime`. Must be a positive integer; invalid values fall back to the default and an error is logged. |
 | `plogin_cookie_name` | `'__Host-plogin'` | | Custom names must start with `__Host-` and have a nonempty suffix of letters, digits, dots, underscores or hyphens. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
 | `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |

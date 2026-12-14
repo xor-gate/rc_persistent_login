@@ -3,7 +3,10 @@
 // PERSISTENT LOGIN / REMEMBER ME
 // ----------------------------------
 
-// Time until the persistent login cookie/token expires, in MINUTES (60*24*3 = 3 days).
+// Lifetime of the persistent login cookie/token, in MINUTES (60*24*3 = 3 days).
+// An authenticated keep-alive or refresh can reset the lifetime before expiry,
+// after the earlier of 24 hours or half the current token's lifetime.
+// This does not change Roundcube's separate session_lifetime setting.
 // Must be a positive integer; invalid values fall back to the default (4320).
 $config['plogin_expire_time_min'] = 60 * 24 * 3;
 

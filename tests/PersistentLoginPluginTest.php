@@ -99,7 +99,8 @@ class PersistentLoginPluginTest extends TestCase
 	{
 		$plugin = $this->plugin();
 		$this->assertSame(
-			array('template_object_loginform', 'startup', 'authenticate', 'login_after', 'login_failed', 'logout_after'),
+			array('template_object_loginform', 'startup', 'unauthenticated', 'authenticate', 'login_after', 'login_failed',
+				'logout_after', 'keep_alive', 'refresh'),
 			array_keys($plugin->hooks));
 		$this->assertTrue($plugin->config_loaded);
 	}
@@ -793,5 +794,131 @@ class PersistentLoginPluginTest extends TestCase
 		$_COOKIE['__Host-plogin'] = 'anything';
 		$_SERVER['REQUEST_METHOD'] = 'POST';
 		$this->assertSame($args, $plugin->startup($args));
+	}
+
+	public function testStaleSessionAfterStartupRedirectsToRememberedLogin(): void
+	{
+		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
+			'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org:993',
+			'pwd' => $_SESSION['password'], 'exp' => time() + 3600,
+		) + $this->roamingClaims());
+		$plugin = $this->plugin();
+		$rcmail = rcmail::get_instance();
+		$mail = array('task' => 'mail', 'action' => 'show');
+		$this->assertSame($mail, $plugin->startup($mail));
+		$rcmail->user->ID = null;
+		$args = array('task' => 'login', 'error' => 'sessionerror', 'http_code' => 200);
+		($plugin->hooks['unauthenticated'])($args);
+		$this->assertSame(array(array('_task' => 'login')), $rcmail->output->redirects);
+
+		$rcmail->task = 'login';
+		$next = $this->plugin();
+		$this->assertSame(array('task' => 'login', 'action' => 'login'),
+			$next->startup(array('task' => 'login', 'action' => '')));
+		$this->assertSame('alice@example.org', $next->authenticate($this->loginArgs())['user']);
+		$this->assertSame($args, $next->unauthenticated($args));
+		$this->assertCount(1, $rcmail->output->redirects);
+	}
+
+	public function testUnauthenticatedLeavesNormalLoginAndPostAlone(): void
+	{
+		$plugin = $this->plugin();
+		$timed_out = array('task' => 'login', 'error' => 'sessionerror', 'http_code' => 200);
+		$this->assertSame($timed_out, $plugin->unauthenticated($timed_out));
+		$_COOKIE['__Host-plogin'] = 'present';
+		$plain = array('error' => null) + $timed_out;
+		$this->assertSame($plain, $plugin->unauthenticated($plain));
+		$_SERVER['REQUEST_METHOD'] = 'POST';
+		$this->assertSame($timed_out, $plugin->unauthenticated($timed_out));
+		$this->assertSame(array(), rcmail::get_instance()->output->redirects);
+	}
+
+	private function seedRenewal(int $lifetime, int $age, string $hook): array
+	{
+		rcmail::get_instance()->config->values['plogin_expire_time_min'] = $lifetime;
+		$_SESSION += array('user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993);
+		$roaming = $this->roamingClaims();
+		$issued_at = time() - $age;
+		$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => $issued_at)->encode(array(
+			'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org',
+			'pwd' => $_SESSION['password'], 'exp' => $issued_at + $lifetime * 60,
+		) + $roaming);
+		return array($this->plugin()->hooks[$hook], $roaming);
+	}
+
+	#[DataProvider('renewalCadences')]
+	public function testCookieRenewsAtTheEarlierOfOneDayOrHalfItsLifetime(
+		int $lifetime, int $threshold, string $hook, bool $move
+	): void {
+		$args = $hook === 'refresh' ? array('last' => 123) : array();
+		[$renew] = $this->seedRenewal($lifetime, $threshold - 5, $hook);
+		$this->assertSame($args, $renew($args));
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+
+		[$renew, $roaming] = $this->seedRenewal($lifetime, $threshold + 5, $hook);
+		if ($move) {
+			$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
+		}
+		$before_renewal = time();
+		$this->assertSame($args, $renew($args));
+		$cookie = $this->lastCookie();
+		$claims = $this->jwt()->decode($cookie['value']);
+		$this->assertHostCookieOptions($cookie);
+		$this->assertSame($claims['exp'], $cookie['exp']);
+		$this->assertGreaterThanOrEqual($before_renewal + $lifetime * 60, $claims['exp']);
+		$this->assertLessThanOrEqual(time() + $lifetime * 60, $claims['exp']);
+		$this->assertSame('ssl://imap.example.org', $claims['host']);
+		$this->assertSame($_SESSION['password'], $claims['pwd']);
+		if ($move) {
+			$this->assertSame('192.0.2.10', $claims['roam_ipprevious']);
+			$this->assertSame('2001:db8::10', $claims['roam_ipcurrent']);
+			$this->assertNotSame($roaming['roam_rtok'], $claims['roam_rtok']);
+		}
+		else {
+			$this->assertSame($roaming, array_intersect_key($claims, $roaming));
+		}
+	}
+
+	public static function renewalCadences(): array
+	{
+		return array(
+			'default lifetime' => array(4320, 86400, 'keep_alive', false),
+			'short lifetime' => array(10, 300, 'refresh', true),
+		);
+	}
+
+	public function testRenewalRequiresLiveCookieAndMatchingImapSession(): void
+	{
+		[$renew] = $this->seedRenewal(10, 601, 'keep_alive');
+		$renew(array());
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+
+		[$renew] = $this->seedRenewal(10, 305, 'keep_alive');
+		$_SESSION['storage_port'] = 999;
+		$renew(array());
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+
+		$_SESSION['storage_port'] = 993;
+		$_SESSION['username'] = 'bob@example.org';
+		$renew(array());
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+
+		$_SESSION['username'] = 'alice@example.org';
+		unset($_SESSION['user_id']);
+		$renew(array());
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+
+		$_SESSION['user_id'] = 42;
+		unset($_COOKIE['__Host-plogin']);
+		$renew(array());
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+	}
+
+	public function testRenewalClearsCookieRejectedByRoamingValidation(): void
+	{
+		[$renew] = $this->seedRenewal(10, 305, 'keep_alive');
+		$_SERVER['HTTP_USER_AGENT'] = 'OtherBrowser/1';
+		$renew(array());
+		$this->assertCookieRemoved();
 	}
 }

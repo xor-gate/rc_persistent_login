@@ -23,7 +23,7 @@ class rc_persistent_login extends rcube_plugin
 	const DEFAULT_DES_KEY = 'rcmail-!24ByteDESkey*Str';
 
 	// registered tasks for this plugin.
-	public $task = 'login|logout|mail';
+	public $task = 'login|logout|mail|settings|addressbook|contacts';
 
 	// name of the persistent authentication token cookie.
 	private $cookie_name;
@@ -134,10 +134,13 @@ class rc_persistent_login extends rcube_plugin
 
 		// register hooks.
 		$this->add_hook('startup', array($this, 'startup'));
+		$this->add_hook('unauthenticated', array($this, 'unauthenticated'));
 		$this->add_hook('authenticate', array($this, 'authenticate'));
 		$this->add_hook('login_after', array($this, 'login_after'));
 		$this->add_hook('login_failed', array($this, 'login_failed'));
 		$this->add_hook('logout_after', array($this, 'logout_after'));
+		$this->add_hook('keep_alive', array($this, 'renew_persistent_cookie'));
+		$this->add_hook('refresh', array($this, 'renew_persistent_cookie'));
 		if ($this->debug_enabled && $this->audit_logger !== null) {
 			$this->add_hook('ready', array($this, 'audit_mailbox_load'));
 		}
@@ -162,6 +165,20 @@ class rc_persistent_login extends rcube_plugin
 			}
 			$args['action'] = 'login';
 		}
+		return $args;
+	}
+
+	function unauthenticated($args)
+	{
+		$rcmail = rcmail::get_instance();
+		// A stale Roundcube auth cookie can end the session after startup.
+		if (!empty($args['error']) && ($_SERVER['REQUEST_METHOD'] ?? null) === 'GET'
+			&& !in_array($rcmail->task, array('login', 'logout'), true)
+			&& $this->is_persistent_cookie_available()
+		) {
+			$rcmail->output->redirect(array('_task' => 'login'), 0, true);
+		}
+
 		return $args;
 	}
 
@@ -237,6 +254,58 @@ class rc_persistent_login extends rcube_plugin
 		if (isset($this->original_action) && $this->original_action != 'keep-alive') {
 			$args['action'] = $this->original_action;
 		}
+		return $args;
+	}
+
+	function renew_persistent_cookie($args)
+	{
+		if (empty($_SESSION['user_id']) || !$this->is_persistent_cookie_available()) {
+			return $args;
+		}
+
+		try {
+			$remembered = $this->session->resume(
+				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
+		}
+		catch (persistent_login_session_roaming_exception $e) {
+			error_log('rc_persistent_login: remembered login rejected: ' . $e->getMessage());
+			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error, $e->username);
+			return $args;
+		}
+		catch (persistent_login_jwt_exception $e) {
+			error_log('rc_persistent_login: persistent cookie not renewed: ' . $e->getMessage());
+			return $args;
+		}
+
+		$now = time();
+		$expires = $now + $this->expire_time_min * 60;
+		$renew_after = min(86400, intdiv($remembered['expires'] - $remembered['issued_at'], 2));
+		if ($remembered['expires'] <= $now || $expires <= $remembered['expires']
+			|| $now - $remembered['issued_at'] < $renew_after
+		) {
+			return $args;
+		}
+
+		// Match the IMAP endpoint using the same normalization as Roundcube's login.
+		$uri = rcube_utils::parse_host($remembered['host']);
+		if (!$uri) {
+			error_log('rc_persistent_login: persistent cookie not renewed: invalid IMAP host');
+			return $args;
+		}
+
+		[$host, $scheme, $port] = rcube_utils::parse_host_uri($uri, 143, 993);
+		$ssl = in_array($scheme, array('ssl', 'imaps', 'tls'), true) ? $scheme : false;
+		if ($remembered['user'] !== ($_SESSION['username'] ?? null)
+			|| rcube_utils::idn_to_ascii($host) !== ($_SESSION['storage_host'] ?? null)
+			|| $ssl !== ($_SESSION['storage_ssl'] ?? null)
+			|| $port !== ($_SESSION['storage_port'] ?? null)
+		) {
+			error_log('rc_persistent_login: persistent cookie not renewed: active login does not match');
+			return $args;
+		}
+
+		$this->write_persistent_cookie($remembered['user'], $remembered['host'],
+			$remembered['encrypted_password'], $expires, $remembered['roaming'], $remembered['rotated']);
 		return $args;
 	}
 

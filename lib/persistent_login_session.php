@@ -17,7 +17,7 @@ class persistent_login_session
 	{
 	}
 
-	/** @return array{user: string, host: string, encrypted_password: string, expires: int, roaming: array, rotated: bool} */
+	/** @return array{user: string, host: string, encrypted_password: string, issued_at: int, expires: int, roaming: array, rotated: bool} */
 	public function resume(string $token, mixed $ip, mixed $user_agent): array
 	{
 		$claims = $this->jwt->decode($token);
@@ -36,6 +36,7 @@ class persistent_login_session
 			'user' => $claims['sub'],
 			'host' => $claims['host'],
 			'encrypted_password' => $claims['pwd'],
+			'issued_at' => $claims['iat'],
 			'expires' => $claims['exp'],
 			'roaming' => $roaming,
 			'rotated' => $roaming['roam_rtok'] !== $claims['roam_rtok'],
