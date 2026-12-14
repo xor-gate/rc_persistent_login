@@ -58,14 +58,36 @@ the persistent cookie. If Roundcube rejects a stale web session during a normal
 GET, the plugin redirects to sign-in and tries the remembered cookie. Background
 requests use Roundcube's normal session-expired handling.
 
-The cookie and token both expire `plogin_expire_time_min` minutes after issuance
-(three days by default). A successful remembered sign-in starts a new lifetime.
-An authenticated keep-alive or refresh can also start a new lifetime once the
-token is at least 24 hours old or halfway through its lifetime, whichever comes
-first. This requires an unexpired token for the same account and IMAP endpoint;
-it does not create a cookie for users who did not opt in. Renewal happens on the
-next eligible request, not on a timer of its own. If the cookie expires first,
-the user must sign in again to opt in.
+`plogin_expire_time_min` sets both the browser cookie's expiry and the
+encrypted token's `exp` claim at issuance (three days by default). A successful
+remembered sign-in issues a replacement and starts a fresh lifetime. An
+authenticated keep-alive or mailbox refresh can also renew the cookie once the
+token is 24 hours old or halfway through its lifetime, whichever comes first.
+Sliding renewal requires an unexpired token for the same account and IMAP
+endpoint. It happens only when an eligible request reaches Roundcube before
+expiry; the plugin does not schedule requests or create a cookie for users who
+did not opt in. Roundcube's `refresh_interval` is the browser's mailbox
+refresh interval in seconds, not the plugin's lifetime or renewal threshold.
+When `plogin_debug_enable` is `true`, renewal eligibility starts after one
+minute or half the token's lifetime, whichever comes first. Debug mode does
+not shorten the lifetime or change how often the browser sends requests.
+
+**At expiry, the browser normally discards the cookie and stops sending it.**
+Roundcube's current web session is unaffected. If that session later expires
+too, the user must sign in manually and select "Keep me logged in" again to
+get a new persistent cookie. The plugin cannot renew a missing cookie or log
+its browser-side expiry, because no token arrives.
+
+If a client still sends the cookie, the plugin checks the token on the server.
+Background renewal never extends it at or after `exp`. Remembered sign-in
+allows up to 60 seconds of clock skew when validating the token; once the
+token fails that expiry check during sign-in, the plugin clears the cookie
+and lets Roundcube handle normal sign-in.
+
+For example, a two-minute cookie is eligible for sliding renewal from 60
+seconds after issuance until just before 120 seconds. A tab that is closed
+or suspended, or a refresh interval that misses that window, can leave the
+cookie to expire even if the Roundcube session is still active.
 
 ### Roaming between networks
 
@@ -93,11 +115,12 @@ the keys in Roundcube's main `config/config.inc.php`.
 
 | Key | Default | Unit | Description |
 |-----|---------|------|-------------|
+| `session_lifetime` | 10 | minutes | Roundcube's own web session lifetime. It does not need to match `plogin_expire_time_min`. |
 | `plogin_expire_time_min` | `4320` (3 days) | minutes | Sliding lifetime of the persistent login cookie and token, separate from Roundcube's `session_lifetime`. Must be a positive integer; invalid values fall back to the default and an error is logged. |
 | `plogin_cookie_name` | `'__Host-plogin'` | | Custom names must start with `__Host-` and have a nonempty suffix of letters, digits, dots, underscores or hyphens. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
 | `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
-| `plogin_debug_enable` | `false` | | Set to `true` to include `ev_session_used` and `ev_session_renewed` in the audit log. Requires `plogin_audit_log_file`. |
+| `plogin_debug_enable` | `false` | | Set to `true` to cap the renewal threshold at one minute and include `ev_session_used` and `ev_session_renewed` when `plogin_audit_log_file` is configured. |
 | `plogin_netmask_whitelist` | `array()` | | IPv4 CIDR list (e.g. `'10.0.0.0/8'`). When non-empty, the plugin is only active for clients in these ranges. |
 
 The persistent login cookie is always `Secure` and `HttpOnly`,
@@ -134,7 +157,7 @@ failures are reported to PHP's error log without changing login behavior.
 
 | Event ID | Recorded when |
 |----------|---------------|
-| `ev_session_created` | An opt-in login schedules a new persistent cookie without using a valid remembered session, including after an expired token is rejected, or a roaming cookie replacement is scheduled. |
+| `ev_session_created` | An opt-in login schedules a new persistent cookie without using a valid remembered session, including after an expired token is rejected, or a roaming cookie replacement is scheduled. The top-level `expires_at` field gives the cookie and token expiry in Unix seconds, not the Roundcube web session expiry. |
 | `ev_session_renewed` | With debug enabled, an authenticated keep-alive or refresh successfully schedules a persistent cookie with a new expiry. The `ip_changed` context field indicates whether roaming claims rotated; in that case, `ev_session_created` also records the replacement. |
 | `ev_session_used` | With debug enabled, remembered credentials lead to a successful sign-in, or a full mailbox page load (including a browser reload) validates a persistent token for the signed-in user. |
 | `ev_session_expired` | An authenticated, correctly scoped token fails its expiration check. |
@@ -180,9 +203,11 @@ boolean `true`, not the string `'true'`. Reload the main mailbox page over
 HTTPS with a valid persistent cookie for the signed-in user. Check the PHP
 error log if `plogin_audit_log_file` is set but no record is written.
 
-An expired token is never renewed. If the browser still presents it, the
-plugin removes it. If the browser has already discarded the expired cookie,
-there is no rejection to audit.
+If the browser discards an expired cookie, there is no rejection to audit.
+If the browser still sends it and it fails the expiry check during remembered
+sign-in, the plugin clears it and records `ev_session_expired` and
+`ev_session_rejected` when auditing is configured. A background renewal
+attempt does not produce those sign-in events.
 
 The logger can also be used without Roundcube. Pass an optional second
 argument to `log_fetch_last_entries()`, such as `'alice@example.org'`, to

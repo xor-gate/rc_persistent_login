@@ -3,11 +3,24 @@
 // PERSISTENT LOGIN / REMEMBER ME
 // ----------------------------------
 
-// Lifetime of the persistent login cookie/token, in MINUTES (60*24*3 = 3 days).
-// An authenticated keep-alive or refresh can reset the lifetime before expiry,
-// after the earlier of 24 hours or half the current token's lifetime.
-// This does not change Roundcube's separate session_lifetime setting.
-// Must be a positive integer; invalid values fall back to the default (4320).
+// Lifetime in MINUTES for both the persistent cookie and the encrypted token
+// (60 * 24 * 3 = 3 days). A successful remembered sign-in resets both expiries.
+// An authenticated keep-alive or mailbox refresh can also renew them before
+// expiry, once the token reaches 24 hours of age or half its lifetime,
+// whichever comes first. No eligible request before expiry means no renewal.
+// Debug mode lowers the 24-hour threshold to one minute, but does not change
+// the lifetime or the browser's refresh interval.
+//
+// At expiry the browser normally discards the cookie. A missing cookie cannot
+// be renewed or audited as an expired token. If the browser still sends it,
+// background renewal will not extend an expired token. Remembered sign-in
+// allows 60 seconds of clock skew and clears the cookie on expiration rejection.
+//
+// Expiry does not end Roundcube's own web session, and its session_lifetime
+// does not need to match this setting. Once signed out without a usable
+// persistent cookie, sign in and tick "Keep me logged in" again.
+// Must be a positive integer. Invalid values (including 0 and -1) fall back
+// to 4320 and are logged.
 $config['plogin_expire_time_min'] = 60 * 24 * 3;
 
 // HTTPS-only cookie name. Custom names must start with "__Host-".
@@ -22,8 +35,9 @@ $config['plogin_secret'] = '';
 // Leave empty to disable auditing.
 $config['plogin_audit_log_file'] = '';
 
-// Log successful remembered sign-ins, cookie renewals, and validated mailbox page loads.
-// Requires plogin_audit_log_file to be set.
+// Cap the renewal threshold at one minute; shorter half-lifetimes still apply.
+// Also log successful remembered sign-ins, cookie renewals, and validated
+// mailbox page loads when plogin_audit_log_file is set.
 $config['plogin_debug_enable'] = false;
 
 // ----------------------------------

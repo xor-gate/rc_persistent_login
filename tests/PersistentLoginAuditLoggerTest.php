@@ -66,8 +66,8 @@ class PersistentLoginAuditLoggerTest extends TestCase
 		$first = new persistent_login_audit_log_entry(persistent_login_audit_log_event_id::ev_session_created, 'alice', 1);
 		$second = new persistent_login_audit_log_entry($event, 'alice', 2, array('detail' => str_repeat('x', 17000)));
 		$other = new persistent_login_audit_log_entry($event, 'Alice', 3);
-		$third = new persistent_login_audit_log_entry(persistent_login_audit_log_event_id::ev_session_destroy, 'alice', 4,
-			client_id: str_repeat('ab', 16));
+		$third = new persistent_login_audit_log_entry(persistent_login_audit_log_event_id::ev_session_created, 'alice', 4,
+			client_id: str_repeat('ab', 16), expires_at: 300);
 		foreach (array(
 			$first,
 			$second,
@@ -123,6 +123,7 @@ class PersistentLoginAuditLoggerTest extends TestCase
 			'uppercase client ID' => array(array('client_id' => str_repeat('A', 32))),
 			'short client ID' => array(array('client_id' => str_repeat('a', 31))),
 			'null client ID' => array(array('client_id' => null)),
+			'string expiry' => array(array('expires_at' => '300')),
 		);
 	}
 

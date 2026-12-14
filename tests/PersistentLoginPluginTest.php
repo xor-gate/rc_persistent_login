@@ -486,6 +486,10 @@ class PersistentLoginPluginTest extends TestCase
 		$new_entry = $logger->log_fetch_last_entries(1)[0];
 		$this->assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $new_entry->client_id);
 		$this->assertNotSame($client_id, $new_entry->client_id);
+		$cookie = $this->lastCookie();
+		$this->assertSame($cookie['exp'], $new_entry->expires_at);
+		$this->assertSame($this->jwt()->decode($cookie['value'])['exp'], $new_entry->expires_at);
+		$this->assertNull($entries[0]->expires_at);
 	}
 
 	private function validMailboxToken(array $claims = array()): string
@@ -569,6 +573,8 @@ class PersistentLoginPluginTest extends TestCase
 		$cookie = $this->lastCookie();
 		$this->assertHostCookieOptions($cookie);
 		$this->assertSame($old['exp'], $cookie['exp']);
+		$this->assertSame($old['exp'], $entries[0]->expires_at);
+		$this->assertNull($entries[1]->expires_at);
 		$renewed = $this->jwt()->decode($cookie['value']);
 		foreach (array('sub', 'host', 'pwd', 'exp', 'roam_ua_hash', 'audit_salt') as $claim) {
 			$this->assertSame($old[$claim], $renewed[$claim], $claim);
@@ -902,11 +908,11 @@ class PersistentLoginPluginTest extends TestCase
 	}
 
 	#[DataProvider('renewalCadences')]
-	public function testCookieRenewsAtTheEarlierOfOneDayOrHalfItsLifetime(
-		int $lifetime, int $threshold, string $hook, bool $move
+	public function testCookieRenewsAtTheConfiguredThreshold(
+		int $lifetime, int $threshold, string $hook, bool $move, bool $debug
 	): void {
 		$logger = $this->enableAudit();
-		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = $debug;
 		$args = $hook === 'refresh' ? array('last' => 123) : array();
 		[$renew] = $this->seedRenewal($lifetime, $threshold - 5, $hook);
 		$this->assertSame($args, $renew($args));
@@ -939,6 +945,10 @@ class PersistentLoginPluginTest extends TestCase
 		}
 
 		$entries = $logger->log_fetch_last_entries(10);
+		if (!$debug) {
+			$this->assertSame(array(), $entries);
+			return;
+		}
 		$expected = array(persistent_login_audit_log_event_id::ev_session_renewed);
 		if ($move) {
 			$expected[] = persistent_login_audit_log_event_id::ev_session_created;
@@ -953,8 +963,10 @@ class PersistentLoginPluginTest extends TestCase
 	public static function renewalCadences(): array
 	{
 		return array(
-			'default lifetime' => array(4320, 86400, 'keep_alive', false),
-			'short lifetime' => array(10, 300, 'refresh', true),
+			'default lifetime' => array(4320, 86400, 'keep_alive', false, false),
+			'short lifetime' => array(10, 300, 'refresh', false, false),
+			'debug default lifetime' => array(4320, 60, 'keep_alive', false, true),
+			'debug short lifetime' => array(1, 30, 'refresh', true, true),
 		);
 	}
 

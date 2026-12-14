@@ -285,7 +285,7 @@ class rc_persistent_login extends rcube_plugin
 
 		$now = time();
 		$expires = $now + $this->expire_time_min * 60;
-		$renew_after = min(86400, intdiv($remembered['expires'] - $remembered['issued_at'], 2));
+		$renew_after = min($this->debug_enabled ? 60 : 86400, intdiv($remembered['expires'] - $remembered['issued_at'], 2));
 		if ($remembered['expires'] <= $now || $expires <= $remembered['expires']
 			|| $now - $remembered['issued_at'] < $renew_after
 		) {
@@ -410,7 +410,8 @@ class rc_persistent_login extends rcube_plugin
 	}
 
 	private function audit(
-		persistent_login_audit_log_event_id $event, mixed $username, array|string $context = array(), ?string $audit_salt = null
+		persistent_login_audit_log_event_id $event, mixed $username, array|string $context = array(),
+		?string $audit_salt = null, ?int $expires_at = null
 	): void {
 		if ($this->audit_logger === null || !is_string($username) || $username === '') {
 			return;
@@ -418,7 +419,9 @@ class rc_persistent_login extends rcube_plugin
 		try {
 			$client_id = $audit_salt === null ? null
 				: substr(hash_hmac('sha256', hex2bin($audit_salt), $this->audit_client_id_key), 0, 32);
-			$this->audit_logger->log(new persistent_login_audit_log_entry($event, $username, time(), $context, $client_id));
+			$this->audit_logger->log(
+				new persistent_login_audit_log_entry($event, $username, time(), $context, $client_id, $expires_at)
+			);
 		}
 		catch (RuntimeException | JsonException $e) {
 			error_log('rc_persistent_login: unable to write persistent login audit event (' . $event->value . ')');
@@ -511,12 +514,12 @@ class rc_persistent_login extends rcube_plugin
 			$this->audit(persistent_login_audit_log_event_id::ev_session_error, $username, audit_salt: $audit_salt);
 			return null;
 		}
-		elseif ($replace) {
+		if ($replace) {
 			$this->roaming_cookie_replaced = true;
-			$this->audit(persistent_login_audit_log_event_id::ev_session_created, $username, audit_salt: $issued_salt);
 		}
-		elseif ($roaming === null) {
-			$this->audit(persistent_login_audit_log_event_id::ev_session_created, $username, audit_salt: $issued_salt);
+		if ($replace || $roaming === null) {
+			$this->audit(persistent_login_audit_log_event_id::ev_session_created, $username,
+				audit_salt: $issued_salt, expires_at: $expires);
 		}
 		return $issued_salt;
 	}
