@@ -97,7 +97,7 @@ the keys in Roundcube's main `config/config.inc.php`.
 | `plogin_cookie_name` | `'__Host-plogin'` | | Custom names must start with `__Host-` and have a nonempty suffix of letters, digits, dots, underscores or hyphens. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
 | `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
-| `plogin_debug_enable` | `false` | | Set to `true` to include `ev_session_used` in the audit log. Requires `plogin_audit_log_file`. |
+| `plogin_debug_enable` | `false` | | Set to `true` to include `ev_session_used` and `ev_session_renewed` in the audit log. Requires `plogin_audit_log_file`. |
 | `plogin_netmask_whitelist` | `array()` | | IPv4 CIDR list (e.g. `'10.0.0.0/8'`). When non-empty, the plugin is only active for clients in these ranges. |
 
 The persistent login cookie is always `Secure` and `HttpOnly`,
@@ -135,6 +135,7 @@ failures are reported to PHP's error log without changing login behavior.
 | Event ID | Recorded when |
 |----------|---------------|
 | `ev_session_created` | An opt-in login schedules a new persistent cookie without using a valid remembered session, including after an expired token is rejected, or a roaming cookie replacement is scheduled. |
+| `ev_session_renewed` | With debug enabled, an authenticated keep-alive or refresh successfully schedules a persistent cookie with a new expiry. The `ip_changed` context field indicates whether roaming claims rotated; in that case, `ev_session_created` also records the replacement. |
 | `ev_session_used` | With debug enabled, remembered credentials lead to a successful sign-in, or a full mailbox page load (including a browser reload) validates a persistent token for the signed-in user. |
 | `ev_session_expired` | An authenticated, correctly scoped token fails its expiration check. |
 | `ev_session_rejected` | The expired token is rejected for sign-in. This is recorded alongside `ev_session_expired`. |

@@ -22,7 +22,7 @@ $config['plogin_secret'] = '';
 // Leave empty to disable auditing.
 $config['plogin_audit_log_file'] = '';
 
-// Log successful remembered sign-ins and validated mailbox page loads.
+// Log successful remembered sign-ins, cookie renewals, and validated mailbox page loads.
 // Requires plogin_audit_log_file to be set.
 $config['plogin_debug_enable'] = false;
 

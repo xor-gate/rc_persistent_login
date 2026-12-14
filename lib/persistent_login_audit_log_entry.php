@@ -3,6 +3,7 @@
 enum persistent_login_audit_log_event_id: string
 {
 	case ev_session_created = 'ev_session_created';
+	case ev_session_renewed = 'ev_session_renewed';
 	case ev_session_expired = 'ev_session_expired';
 	case ev_session_rejected = 'ev_session_rejected';
 	case ev_session_error = 'ev_session_error';

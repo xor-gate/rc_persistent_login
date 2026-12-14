@@ -304,8 +304,13 @@ class rc_persistent_login extends rcube_plugin
 			return $args;
 		}
 
-		$this->write_persistent_cookie($remembered['user'], $remembered['host'],
-			$remembered['encrypted_password'], $expires, $remembered['roaming'], $remembered['rotated']);
+		if ($this->write_persistent_cookie($remembered['user'], $remembered['host'],
+			$remembered['encrypted_password'], $expires, $remembered['roaming'], $remembered['rotated'])
+			&& $this->debug_enabled
+		) {
+			$this->audit(persistent_login_audit_log_event_id::ev_session_renewed, $remembered['user'],
+				array('ip_changed' => $remembered['rotated']));
+		}
 		return $args;
 	}
 
@@ -462,7 +467,7 @@ class rc_persistent_login extends rcube_plugin
 
 	private function write_persistent_cookie(
 		string $username, string $host, string $encrypted_password, int $expires, ?array $roaming, bool $replace
-	): void {
+	): bool {
 		try {
 			// the password is kept in Roundcube's session encryption format.
 			$token = $this->session->issue(
@@ -472,12 +477,13 @@ class rc_persistent_login extends rcube_plugin
 		catch (persistent_login_jwt_exception | persistent_login_roaming_exception | \Random\RandomException $e) {
 			error_log('unable to create persistent login token: ' . $e->getMessage());
 			$this->audit(persistent_login_audit_log_event_id::ev_session_error, $username);
-			return;
+			return false;
 		}
 
 		if (!$this->set_cookie($this->cookie_name, $token, $expires)) {
 			error_log('unable to set persistent login cookie');
 			$this->audit(persistent_login_audit_log_event_id::ev_session_error, $username);
+			return false;
 		}
 		elseif ($replace) {
 			$this->roaming_cookie_replaced = true;
@@ -486,6 +492,7 @@ class rc_persistent_login extends rcube_plugin
 		elseif ($roaming === null) {
 			$this->audit(persistent_login_audit_log_event_id::ev_session_created, $username);
 		}
+		return true;
 	}
 
 	/**

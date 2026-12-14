@@ -850,10 +850,13 @@ class PersistentLoginPluginTest extends TestCase
 	public function testCookieRenewsAtTheEarlierOfOneDayOrHalfItsLifetime(
 		int $lifetime, int $threshold, string $hook, bool $move
 	): void {
+		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
 		$args = $hook === 'refresh' ? array('last' => 123) : array();
 		[$renew] = $this->seedRenewal($lifetime, $threshold - 5, $hook);
 		$this->assertSame($args, $renew($args));
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+		$this->assertSame(array(), $logger->log_fetch_last_entries(10));
 
 		[$renew, $roaming] = $this->seedRenewal($lifetime, $threshold + 5, $hook);
 		if ($move) {
@@ -877,6 +880,15 @@ class PersistentLoginPluginTest extends TestCase
 		else {
 			$this->assertSame($roaming, array_intersect_key($claims, $roaming));
 		}
+
+		$entries = $logger->log_fetch_last_entries(10);
+		$expected = array(persistent_login_audit_log_event_id::ev_session_renewed);
+		if ($move) {
+			$expected[] = persistent_login_audit_log_event_id::ev_session_created;
+		}
+		$this->assertSame($expected, array_column($entries, 'event_id'));
+		$this->assertSame('alice@example.org', $entries[0]->username);
+		$this->assertSame(array('ip_changed' => $move), $entries[0]->context);
 	}
 
 	public static function renewalCadences(): array
@@ -920,5 +932,33 @@ class PersistentLoginPluginTest extends TestCase
 		$_SERVER['HTTP_USER_AGENT'] = 'OtherBrowser/1';
 		$renew(array());
 		$this->assertCookieRemoved();
+	}
+
+	public function testRenewalSucceedsWithoutAuditWhenDebugIsDisabled(): void
+	{
+		$logger = $this->enableAudit();
+		[$renew] = $this->seedRenewal(10, 305, 'keep_alive');
+		$renew(array());
+
+		$this->assertNotSame('', $this->lastCookie()['value']);
+		$this->assertSame(array(), $logger->log_fetch_last_entries(10));
+	}
+
+	public function testCookieWriteFailureDoesNotAuditSuccessfulRenewal(): void
+	{
+		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
+		$this->seedRenewal(10, 305, 'keep_alive');
+		$plugin = new class extends persistent_login_plugin_stub {
+			protected function send_cookie(string $name, string $value, array $options): bool
+			{
+				return false;
+			}
+		};
+		$plugin->init();
+		($plugin->hooks['keep_alive'])(array());
+
+		$this->assertSame(array(persistent_login_audit_log_event_id::ev_session_error),
+			array_column($logger->log_fetch_last_entries(10), 'event_id'));
 	}
 }
