@@ -311,6 +311,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 		$plugin->login_after(array());
+		$this->assertCount(1, persistent_login_plugin_stub::$cookies);
 
 		$_COOKIE['__Host-plogin'] = $this->lastCookie()['value'];
 		$rotated = $this->jwt()->decode($_COOKIE['__Host-plogin']);
@@ -423,7 +424,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertCookieRemoved();
 	}
 
-	public function testAuditsCookieRenewalsAsUseOnly(): void
+	public function testAuditsCookieRenewalsAndRoamingReplacement(): void
 	{
 		$logger = $this->enableAudit();
 		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
@@ -434,7 +435,7 @@ class PersistentLoginPluginTest extends TestCase
 		$_COOKIE['__Host-plogin'] = $this->lastCookie()['value'];
 		$_POST = array();
 
-		foreach (array('192.0.2.10', '2001:db8::10') as $ip) {
+		foreach (array('192.0.2.10', '2001:db8::10', '2001:db8::10') as $ip) {
 			$_SERVER['REMOTE_ADDR'] = $ip;
 			$plugin = $this->plugin();
 			$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
@@ -455,10 +456,15 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array(
 			persistent_login_audit_log_event_id::ev_session_destroy,
 			persistent_login_audit_log_event_id::ev_session_used,
+			persistent_login_audit_log_event_id::ev_session_created,
+			persistent_login_audit_log_event_id::ev_session_used,
+			persistent_login_audit_log_event_id::ev_session_used,
 			persistent_login_audit_log_event_id::ev_session_used,
 			persistent_login_audit_log_event_id::ev_session_created,
 		), array_column($entries, 'event_id'));
-		$this->assertSame(array_fill(0, 4, 'alice@example.org'), array_column($entries, 'username'));
+		$this->assertSame(array_fill(0, 7, 'alice@example.org'), array_column($entries, 'username'));
+		$this->assertSame(array(array(), array(), array(), 'ip address changed', array(), array(), array()),
+			array_column($entries, 'context'));
 	}
 
 	private function validMailboxToken(): string
@@ -514,9 +520,129 @@ class PersistentLoginPluginTest extends TestCase
 				file_get_contents($this->audit_file));
 			$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 		}
+
 		finally {
 			ini_set('error_log', $previous);
 		}
+	}
+
+	public function testMailboxAuditRecordsIpChangeOnlyForMatchingUser(): void
+	{
+		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken();
+		$old = $this->jwt()->decode($_COOKIE['__Host-plogin']);
+		$_SESSION['password'] = 'different-session-password';
+		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
+		$mail = array('task' => 'mail', 'action' => '');
+		$ready = $this->plugin()->hooks['ready'];
+
+		$this->assertSame($mail, $ready($mail));
+		$entries = $logger->log_fetch_last_entries(10);
+		$this->assertSame(array(persistent_login_audit_log_event_id::ev_session_created,
+			persistent_login_audit_log_event_id::ev_session_used,
+			persistent_login_audit_log_event_id::ev_session_used), array_column($entries, 'event_id'));
+		$this->assertSame(array(array(), 'ip address changed', array()), array_column($entries, 'context'));
+		$this->assertSame(array_fill(0, 3, 'alice@example.org'), array_column($entries, 'username'));
+		$this->assertCount(1, persistent_login_plugin_stub::$cookies);
+		$cookie = $this->lastCookie();
+		$this->assertHostCookieOptions($cookie);
+		$this->assertSame($old['exp'], $cookie['exp']);
+		$renewed = $this->jwt()->decode($cookie['value']);
+		foreach (array('sub', 'host', 'pwd', 'exp', 'roam_ua_hash') as $claim) {
+			$this->assertSame($old[$claim], $renewed[$claim], $claim);
+		}
+		$this->assertSame('2001:db8::10', $renewed['roam_ipcurrent']);
+		$this->assertSame($old['roam_ipcurrent'], $renewed['roam_ipprevious']);
+		$this->assertNotSame($old['roam_rtok'], $renewed['roam_rtok']);
+
+		$_COOKIE['__Host-plogin'] = $cookie['value'];
+		persistent_login_plugin_stub::$cookies = array();
+		$ready = $this->plugin()->hooks['ready'];
+		$this->assertSame($mail, $ready($mail));
+		$this->assertCount(4, $logger->log_fetch_last_entries(10));
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+
+		rcmail::get_instance()->user->data['username'] = 'other@example.org';
+		$_SERVER['REMOTE_ADDR'] = '192.0.2.20';
+		$this->assertSame($mail, $ready($mail));
+		$this->assertCount(4, $logger->log_fetch_last_entries(10));
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+	}
+
+	public function testIpChangeOnRememberedLoginReplacesCookieOnce(): void
+	{
+		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken();
+		$old = $this->jwt()->decode($_COOKIE['__Host-plogin']);
+		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
+		$plugin = $this->plugin();
+
+		$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
+		$plugin->login_after(array());
+		$this->assertCount(1, persistent_login_plugin_stub::$cookies);
+		$renewed = $this->jwt()->decode($this->lastCookie()['value']);
+		foreach (array('sub', 'host', 'pwd') as $claim) {
+			$this->assertSame($old[$claim], $renewed[$claim], $claim);
+		}
+		$this->assertSame($old['roam_ipcurrent'], $renewed['roam_ipprevious']);
+		$this->assertSame('2001:db8::10', $renewed['roam_ipcurrent']);
+		$this->assertNotSame($old['roam_rtok'], $renewed['roam_rtok']);
+		$entries = $logger->log_fetch_last_entries(10);
+		$this->assertSame(array(persistent_login_audit_log_event_id::ev_session_created,
+			persistent_login_audit_log_event_id::ev_session_used,
+			persistent_login_audit_log_event_id::ev_session_used), array_column($entries, 'event_id'));
+		$this->assertSame(array(array(), 'ip address changed', array()), array_column($entries, 'context'));
+		$this->assertSame(array_fill(0, 3, 'alice@example.org'), array_column($entries, 'username'));
+
+		$mail = array('task' => 'mail', 'action' => '');
+		$this->assertSame($mail, ($plugin->hooks['ready'])($mail));
+		$this->assertCount(1, persistent_login_plugin_stub::$cookies);
+		$this->assertCount(3, $logger->log_fetch_last_entries(10));
+	}
+
+	public function testMailboxIpChangeReportsReplacementFailure(): void
+	{
+		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken();
+		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
+		$plugin = new class extends persistent_login_plugin_stub {
+			protected function send_cookie(string $name, string $value, array $options): bool
+			{
+				parent::send_cookie($name, $value, $options);
+				return $value === '';
+			}
+		};
+		$plugin->init();
+		$mail = array('task' => 'mail', 'action' => '');
+
+		$this->assertSame($mail, ($plugin->hooks['ready'])($mail));
+		$this->assertCount(1, persistent_login_plugin_stub::$cookies);
+		$this->assertNotSame('', persistent_login_plugin_stub::$cookies[0]['value']);
+		$this->assertSame(array(
+			persistent_login_audit_log_event_id::ev_session_error,
+			persistent_login_audit_log_event_id::ev_session_used,
+			persistent_login_audit_log_event_id::ev_session_used,
+		), array_column($logger->log_fetch_last_entries(10), 'event_id'));
+	}
+
+	public function testMailboxIpChangeDoesNotExtendExpiredTokenWithinLeeway(): void
+	{
+		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
+		$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => time() - 120)->encode(array(
+			'sub' => 'alice@example.org', 'host' => 'imap.example.org',
+			'pwd' => $_SESSION['password'], 'exp' => time() - 1,
+		) + $this->roamingClaims());
+		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
+		$mail = array('task' => 'mail', 'action' => '');
+
+		$this->assertSame($mail, ($this->plugin()->hooks['ready'])($mail));
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+		$this->assertSame(persistent_login_audit_log_event_id::ev_session_error,
+			$logger->log_fetch_last_entries(1)[0]->event_id);
 	}
 
 	public function testMailboxAuditSkipsBackgroundRequestsAndUnusableCookies(): void

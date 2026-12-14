@@ -30,6 +30,7 @@ class PersistentLoginSessionTest extends TestCase
 		$this->assertSame('alice@example.org', $remembered['user']);
 		$this->assertSame('imap.example.org', $remembered['host']);
 		$this->assertSame('enc:password', $remembered['encrypted_password']);
+		$this->assertSame($this->now + 60, $remembered['expires']);
 		$this->assertTrue($remembered['rotated']);
 
 		$expires = $this->now + 120;
@@ -41,6 +42,7 @@ class PersistentLoginSessionTest extends TestCase
 		$this->assertSame('2001:db8::10', $claims['roam_ipcurrent']);
 		$this->assertNotSame($roaming['roam_rtok'], $claims['roam_rtok']);
 		$remembered['rotated'] = false;
+		$remembered['expires'] = $expires;
 		$this->assertSame($remembered, $session->resume($renewed, '2001:db8::10', 'Browser/1'));
 	}
 

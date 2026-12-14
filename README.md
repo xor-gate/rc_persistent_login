@@ -118,7 +118,7 @@ failures are reported to PHP's error log without changing login behavior.
 
 | Event ID | Recorded when |
 |----------|---------------|
-| `ev_session_created` | An opt-in login schedules a new persistent cookie without using a valid remembered session, including after an expired token is rejected. |
+| `ev_session_created` | An opt-in login schedules a new persistent cookie without using a valid remembered session, including after an expired token is rejected, or a roaming cookie replacement is scheduled. |
 | `ev_session_used` | With debug enabled, remembered credentials lead to a successful sign-in, or a full mailbox page load (including a browser reload) validates a persistent token for the signed-in user. |
 | `ev_session_expired` | An authenticated, correctly scoped token fails its expiration check. |
 | `ev_session_rejected` | The expired token is rejected for sign-in. This is recorded alongside `ev_session_expired`. |
@@ -129,9 +129,16 @@ Events without a trustworthy username are skipped. Each JSON line contains
 `event_id`, `username`, and `timestamp` (integer Unix seconds), plus an
 optional `context` string or object.
 
+When a validated token is used from a different IP address, an additional
+`ev_session_used` event has the context `ip address changed` (with debug
+enabled). The plugin replaces the old cookie with one containing updated
+roaming claims. During mailbox checks the replacement retains the original
+token's credentials and expiry.
+
 Remembered sign-ins still renew the cookie. Debug checks on active mailbox
-page loads do not renew or remove the cookie or change the Roundcube session.
-Background requests such as keep-alives are not checked.
+page loads replace the cookie only when its IP has changed; they do not change
+the Roundcube session. Background requests such as keep-alives are not checked.
+Replacing the cookie does not revoke copies of the old token.
 
 If `ev_session_used` is missing, verify that `plogin_debug_enable` is the PHP
 boolean `true`, not the string `'true'`. Reload the main mailbox page over
