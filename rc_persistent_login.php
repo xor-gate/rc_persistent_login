@@ -347,20 +347,29 @@ class rc_persistent_login extends rcube_plugin
 		}
 
 		// Roundcube also calls this hook when building the sections list.
-		$client_id = ($args['current'] ?? null) === self::PREFERENCES_SECTION ? $this->current_client_id() : null;
+		$remembered = ($args['current'] ?? null) === self::PREFERENCES_SECTION ? $this->current_remembered_session() : null;
+		$expires = $remembered === null
+			? htmlspecialchars($this->gettext('plogin_expire_time_unavailable'))
+			: '<span title="' . htmlspecialchars(date('l, j F, H:i:s', $remembered['expires']), ENT_QUOTES, 'UTF-8')
+				. '">' . htmlspecialchars($this->expiry_description($remembered['expires'])) . '</span>';
 		$args['blocks'][self::PREFERENCES_SECTION] = array(
 			'name' => htmlspecialchars($this->gettext('plogin_preferences')),
 			'options' => array(
 				'plogin_client_id' => array(
 					'title' => htmlspecialchars($this->gettext('plogin_client_id')),
-					'content' => htmlspecialchars($client_id ?? $this->gettext('plogin_client_id_unavailable')),
+					'content' => htmlspecialchars($this->derive_client_id($remembered['audit_salt'] ?? null)
+						?? $this->gettext('plogin_client_id_unavailable')),
+				),
+				'plogin_expire_time' => array(
+					'title' => htmlspecialchars($this->gettext('plogin_expire_time')),
+					'content' => $expires,
 				),
 			),
 		);
 		return $args;
 	}
 
-	private function current_client_id(): ?string
+	private function current_remembered_session(): ?array
 	{
 		$user = rcmail::get_instance()->user;
 		if (empty($user->ID) || empty($_SESSION['user_id']) || !$this->is_persistent_cookie_available()) {
@@ -381,7 +390,22 @@ class rc_persistent_login extends rcube_plugin
 		) {
 			return null;
 		}
-		return $this->derive_client_id($remembered['audit_salt']);
+		return $remembered;
+	}
+
+	private function expiry_description(int $expires): string
+	{
+		$remaining = $expires - time();
+		$label = match (true) {
+			$remaining < 60 => 'plogin_expiry_within_minute',
+			$remaining < 3600 => 'plogin_expiry_within_hour',
+			$remaining < 86400 => 'plogin_expiry_later_today',
+			$remaining < 7 * 86400 => 'plogin_expiry_after_today',
+			$remaining < 14 * 86400 => 'plogin_expiry_after_week',
+			$remaining < 31 * 86400 => 'plogin_expiry_few_weeks',
+			default => 'plogin_expiry_over_month',
+		};
+		return $this->gettext($label);
 	}
 
 	function audit_mailbox_load($args)

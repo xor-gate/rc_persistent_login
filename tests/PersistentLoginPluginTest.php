@@ -143,14 +143,54 @@ class PersistentLoginPluginTest extends TestCase
 			$discovered = $list(array('current' => null) + $prefs);
 			$this->assertSame('No remembered client ID available.',
 				$discovered['blocks']['plogin_persistent_login']['options']['plogin_client_id']['content']);
+			$this->assertSame('No remembered login available.',
+				$discovered['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['content']);
 			$shown = $list($prefs);
 			$this->assertSame(array('title' => 'Client ID', 'content' => $entries[0]->client_id),
 				$shown['blocks']['plogin_persistent_login']['options']['plogin_client_id']);
+			$this->assertSame('Expire time', $shown['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['title']);
+			$this->assertMatchesRegularExpression(
+				'/\A<span title="[^"]+">After today<\/span>\z/',
+				$shown['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['content']
+			);
 			$this->assertArrayNotHasKey('preferences_save', $plugin->hooks);
 		}
 
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 		$this->assertEquals($entries, $logger->log_fetch_last_entries(10));
+	}
+
+	public function testPreferencesShowHumanReadableExpiryWithFullDateTooltip(): void
+	{
+		$plugin = $this->plugin();
+		$_SESSION += array(
+			'user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993,
+		);
+		$prefs = array('section' => 'plogin_persistent_login', 'blocks' => array(), 'current' => 'plogin_persistent_login');
+		$cases = array(
+			30 => 'Within one minute',
+			180 => 'Within the hour',
+			4000 => 'Later today',
+			2 * 86400 => 'After today',
+			9 * 86400 => 'After a week',
+			21 * 86400 => 'In a few weeks',
+			32 * 86400 => 'In more than a month',
+		);
+
+		foreach ($cases as $remaining => $description) {
+			$expires = time() + $remaining;
+			$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
+				'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org',
+				'pwd' => $_SESSION['password'], 'exp' => $expires,
+				'audit_salt' => bin2hex(random_bytes(32)),
+			) + $this->roamingClaims());
+			$options = $plugin->preferences_list($prefs)['blocks']['plogin_persistent_login']['options'];
+
+			$this->assertSame(
+				'<span title="' . date('l, j F, H:i:s', $expires) . '">' . $description . '</span>',
+				$options['plogin_expire_time']['content']
+			);
+		}
 	}
 
 	public function testPreferencesHideUnavailableOrUnverifiedClientId(): void
