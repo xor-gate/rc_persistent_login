@@ -350,8 +350,10 @@ class rc_persistent_login extends rcube_plugin
 		$remembered = ($args['current'] ?? null) === self::PREFERENCES_SECTION ? $this->current_remembered_session() : null;
 		$expires = $remembered === null
 			? htmlspecialchars($this->gettext('plogin_expire_time_unavailable'))
-			: '<span title="' . htmlspecialchars(date('l, j F, H:i:s', $remembered['expires']), ENT_QUOTES, 'UTF-8')
-				. '">' . htmlspecialchars($this->expiry_description($remembered['expires'])) . '</span>';
+			: $this->format_time_entry($remembered['expires'], $this->expiry_description($remembered['expires']));
+		$created = $remembered === null
+			? htmlspecialchars($this->gettext('plogin_expire_time_unavailable'))
+			: $this->format_time_entry($remembered['issued_at'], $this->creation_description($remembered['issued_at']));
 		$args['blocks'][self::PREFERENCES_SECTION] = array(
 			'name' => htmlspecialchars($this->gettext('plogin_preferences')),
 			'options' => array(
@@ -363,6 +365,10 @@ class rc_persistent_login extends rcube_plugin
 				'plogin_expire_time' => array(
 					'title' => htmlspecialchars($this->gettext('plogin_expire_time')),
 					'content' => $expires,
+				),
+				'plogin_created_time' => array(
+					'title' => htmlspecialchars($this->gettext('plogin_created_time')),
+					'content' => $created,
 				),
 			),
 		);
@@ -406,6 +412,27 @@ class rc_persistent_login extends rcube_plugin
 			default => 'plogin_expiry_over_month',
 		};
 		return $this->gettext($label);
+	}
+
+	private function creation_description(int $issued_at): string
+	{
+		$age = time() - $issued_at;
+		$label = match (true) {
+			$age < 60 => 'plogin_created_just_now',
+			$age < 3600 => 'plogin_created_within_hour',
+			$age < 86400 => 'plogin_created_today',
+			$age < 7 * 86400 => 'plogin_created_few_days',
+			$age < 14 * 86400 => 'plogin_created_over_week',
+			$age < 31 * 86400 => 'plogin_created_few_weeks',
+			default => 'plogin_created_over_month',
+		};
+		return $this->gettext($label);
+	}
+
+	private function format_time_entry(int $timestamp, string $description): string
+	{
+		return '<span title="' . htmlspecialchars(date('l, j F, H:i:s', $timestamp), ENT_QUOTES, 'UTF-8')
+			. '">' . htmlspecialchars($description) . '</span>';
 	}
 
 	function audit_mailbox_load($args)

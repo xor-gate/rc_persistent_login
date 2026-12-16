@@ -145,13 +145,20 @@ class PersistentLoginPluginTest extends TestCase
 				$discovered['blocks']['plogin_persistent_login']['options']['plogin_client_id']['content']);
 			$this->assertSame('No remembered login available.',
 				$discovered['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['content']);
+			$this->assertSame('No remembered login available.',
+				$discovered['blocks']['plogin_persistent_login']['options']['plogin_created_time']['content']);
 			$shown = $list($prefs);
 			$this->assertSame(array('title' => 'Client ID', 'content' => $entries[0]->client_id),
 				$shown['blocks']['plogin_persistent_login']['options']['plogin_client_id']);
 			$this->assertSame('Expire time', $shown['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['title']);
+			$this->assertSame('Created time', $shown['blocks']['plogin_persistent_login']['options']['plogin_created_time']['title']);
 			$this->assertMatchesRegularExpression(
 				'/\A<span title="[^"]+">After today<\/span>\z/',
 				$shown['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['content']
+			);
+			$this->assertMatchesRegularExpression(
+				'/\A<span title="[^"]+">Just now<\/span>\z/',
+				$shown['blocks']['plogin_persistent_login']['options']['plogin_created_time']['content']
 			);
 			$this->assertArrayNotHasKey('preferences_save', $plugin->hooks);
 		}
@@ -189,6 +196,40 @@ class PersistentLoginPluginTest extends TestCase
 			$this->assertSame(
 				'<span title="' . date('l, j F, H:i:s', $expires) . '">' . $description . '</span>',
 				$options['plogin_expire_time']['content']
+			);
+		}
+	}
+
+	public function testPreferencesShowHumanReadableCreationTimeWithFullDateTooltip(): void
+	{
+		$plugin = $this->plugin();
+		$_SESSION += array(
+			'user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993,
+		);
+		$prefs = array('section' => 'plogin_persistent_login', 'blocks' => array(), 'current' => 'plogin_persistent_login');
+		$cases = array(
+			30 => 'Just now',
+			180 => 'Within the last hour',
+			4000 => 'Earlier today',
+			2 * 86400 => 'A few days ago',
+			9 * 86400 => 'Over a week ago',
+			21 * 86400 => 'A few weeks ago',
+			32 * 86400 => 'Over a month ago',
+		);
+
+		foreach ($cases as $age => $description) {
+			$issued_at = time() - $age;
+			$expires = time() + 3600;
+			$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => $issued_at)->encode(array(
+				'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org',
+				'pwd' => $_SESSION['password'], 'exp' => $expires,
+				'audit_salt' => bin2hex(random_bytes(32)),
+			) + $this->roamingClaims());
+			$options = $plugin->preferences_list($prefs)['blocks']['plogin_persistent_login']['options'];
+
+			$this->assertSame(
+				'<span title="' . date('l, j F, H:i:s', $issued_at) . '">' . $description . '</span>',
+				$options['plogin_created_time']['content']
 			);
 		}
 	}
