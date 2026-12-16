@@ -170,6 +170,7 @@ class PersistentLoginPluginTest extends TestCase
 	public function testPreferencesShowHumanReadableExpiryWithFullDateTooltip(): void
 	{
 		$plugin = $this->plugin();
+		$plugin->preferences_sections_list(array('list' => array()));
 		$_SESSION += array(
 			'user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993,
 		);
@@ -203,6 +204,7 @@ class PersistentLoginPluginTest extends TestCase
 	public function testPreferencesShowHumanReadableCreationTimeWithFullDateTooltip(): void
 	{
 		$plugin = $this->plugin();
+		$plugin->preferences_sections_list(array('list' => array()));
 		$_SESSION += array(
 			'user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993,
 		);

@@ -362,13 +362,13 @@ class rc_persistent_login extends rcube_plugin
 					'content' => htmlspecialchars($this->derive_client_id($remembered['audit_salt'] ?? null)
 						?? $this->gettext('plogin_client_id_unavailable')),
 				),
-				'plogin_expire_time' => array(
-					'title' => htmlspecialchars($this->gettext('plogin_expire_time')),
-					'content' => $expires,
-				),
 				'plogin_created_time' => array(
 					'title' => htmlspecialchars($this->gettext('plogin_created_time')),
 					'content' => $created,
+				),
+				'plogin_expire_time' => array(
+					'title' => htmlspecialchars($this->gettext('plogin_expire_time')),
+					'content' => $expires,
 				),
 			),
 		);
