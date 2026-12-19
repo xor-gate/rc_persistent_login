@@ -10,6 +10,4 @@
  - `session_id`: extra strong server side check if this is a valid session (optional)
  - `refresh_token`: token to refresh the session
 - Audit log webgui with button when username == is_admin via `plogin_admin_userlist` where usename is full valid email address
-- plogin_secret config: required, give plugin PHP error if not present
 - conf options optional: debug_enable
-- Disable preferences pane decryption session cookie information wheb debug_enable = false;

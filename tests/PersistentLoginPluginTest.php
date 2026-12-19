@@ -166,7 +166,7 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin = $this->plugin();
 		$this->assertSame(
 			array('template_object_loginform', 'startup', 'unauthenticated', 'authenticate', 'login_after', 'login_failed',
-				'logout_after', 'keep_alive', 'refresh', 'preferences_sections_list', 'preferences_list'),
+				'logout_after', 'keep_alive', 'refresh'),
 			array_keys($plugin->hooks));
 		$this->assertTrue($plugin->config_loaded);
 	}
@@ -177,10 +177,30 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array(), $this->plugin()->hooks);
 	}
 
+	#[DataProvider('disabledPreferencesDebugValues')]
+	public function testPreferencesAreDisabledUnlessDebugIsBooleanTrue(mixed $debug): void
+	{
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = $debug;
+		$plugin = $this->plugin();
+		$this->assertArrayNotHasKey('preferences_sections_list', $plugin->hooks);
+		$this->assertArrayNotHasKey('preferences_list', $plugin->hooks);
+		$sections = array('list' => array('general' => array('id' => 'general')));
+		$prefs = array('section' => 'plogin_persistent_login', 'blocks' => array(), 'current' => 'plogin_persistent_login');
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken();
+		$this->assertSame($sections, $plugin->preferences_sections_list($sections));
+		$this->assertSame($prefs, $plugin->preferences_list($prefs));
+	}
+
+	public static function disabledPreferencesDebugValues(): array
+	{
+		return array('false' => array(false), 'string true' => array('true'), 'integer one' => array(1), 'null' => array(null));
+	}
+
 	public function testPreferencesShowOnlyCurrentClientIdWithoutSideEffects(): void
 	{
 		$logger = $this->enableAudit();
 		$rcmail = rcmail::get_instance();
+		$rcmail->config->values['plogin_debug_enable'] = true;
 		$rcmail->config->values['plogin_cookie_name'] = 'test-plogin';
 		$_POST['_plogin'] = '1';
 		$plugin = $this->plugin();
@@ -247,6 +267,7 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testPreferencesShowHumanReadableExpiryWithFullDateTooltip(): void
 	{
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
 		$plugin = $this->plugin();
 		$plugin->preferences_sections_list(array('list' => array()));
 		$_SESSION += array(
@@ -281,6 +302,7 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testPreferencesShowHumanReadableCreationTimeWithFullDateTooltip(): void
 	{
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
 		$plugin = $this->plugin();
 		$plugin->preferences_sections_list(array('list' => array()));
 		$_SESSION += array(
@@ -317,6 +339,7 @@ class PersistentLoginPluginTest extends TestCase
 	public function testPreferencesHideUnavailableOrUnverifiedClientId(): void
 	{
 		$logger = $this->enableAudit();
+		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
 		$plugin = $this->plugin();
 		($plugin->hooks['preferences_sections_list'])(array('list' => array()));
 		$list = $plugin->hooks['preferences_list'];
@@ -416,21 +439,47 @@ class PersistentLoginPluginTest extends TestCase
 		}
 	}
 
-	public function testInitFallsBackToDesKey()
-	{
-		rcmail::get_instance()->config->values['plogin_secret'] = '';
-		rcmail::get_instance()->config->values['des_key'] = self::SECRET;
-		$this->assertNotEmpty($this->plugin()->hooks);
-	}
-
-	public function testInitDisablesPluginWithoutUsableSecret()
+	#[DataProvider('invalidPluginSecrets')]
+	public function testInitDisablesPluginAndReportsInvalidSecret(mixed $secret, bool $unset = false): void
 	{
 		$config = rcmail::get_instance()->config;
-		foreach (array('', 'too-short', rc_persistent_login::DEFAULT_DES_KEY) as $des_key) {
-			$config->values['plogin_secret'] = '';
-			$config->values['des_key'] = $des_key;
-			$this->assertSame(array(), @$this->plugin()->hooks, "des_key '$des_key' must not be accepted");
+		$config->values['des_key'] = self::SECRET;
+		if ($unset) {
+			unset($config->values['plogin_secret']);
 		}
+		else {
+			$config->values['plogin_secret'] = $secret;
+		}
+		$errors = tempnam(sys_get_temp_dir(), 'plogin-errors-');
+		$this->assertNotFalse($errors);
+		$previous = ini_set('error_log', $errors);
+		try {
+			$this->assertSame(array(), $this->plugin()->hooks);
+			$this->assertStringContainsString('"plogin_secret" is required and must be a string of at least 32 bytes',
+				file_get_contents($errors));
+		}
+		finally {
+			ini_set('error_log', $previous);
+			unlink($errors);
+		}
+	}
+
+	public static function invalidPluginSecrets(): array
+	{
+		return array(
+			'missing' => array(null, true),
+			'empty' => array(''),
+			'too short' => array(str_repeat('x', 31)),
+			'null' => array(null),
+			'integer' => array(123),
+			'array' => array(array()),
+		);
+	}
+
+	public function testInitAcceptsMinimumLengthPluginSecret(): void
+	{
+		rcmail::get_instance()->config->values['plogin_secret'] = str_repeat('x', 32);
+		$this->assertNotEmpty($this->plugin()->hooks);
 	}
 
 	public function testInitHonoursNetmaskWhitelist()

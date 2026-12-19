@@ -124,7 +124,7 @@ The User-Agent can be copied, and neither an IP change nor the previous IP
 proves browser identity. With no server-side state, rotating the cookie does
 not invalidate an older copy that is still valid.
 
-## Configuration (Optional)
+## Configuration
 
 Copy `config.inc.php.dist` to `config.inc.php` in the plugin directory, or set
 the keys in Roundcube's main `config/config.inc.php`.
@@ -135,10 +135,10 @@ the keys in Roundcube's main `config/config.inc.php`.
 | `plogin_expire_time_min` | `4320` (3 days) | minutes | Sliding lifetime of the persistent login cookie and token, separate from Roundcube's `session_lifetime`. Must be a positive integer; invalid values fall back to the default and an error is logged. |
 | `plogin_max_lifetime_days` | `30` | days | Absolute maximum age from the UUIDv7 `client_id` timestamp. Must be between 1 and 36500; invalid values fall back to the default and an error is logged. |
 | `plogin_cookie_name` | `'plogin'` | | Optional. The plugin always adds the `__Host-` prefix, so the browser cookie is `__Host-<name>` (`__Host-plogin` by default); a configured `__Host-` prefix is stripped first. The name must be nonempty, use only letters, digits, dots, underscores or hyphens and not start with `__`. Invalid names log a warning and fall back to the default. |
-| `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
+| `plogin_secret` | `''` | | Required secret the token encryption key is derived from; at least 32 bytes. See [Secret](#secret-and-revoke-issued-tokens). |
 | `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
 | `plogin_audit_log` | `''` | | Optional HTTPS webhook URL for JSON audit events; HTTP is allowed only in debug mode. |
-| `plogin_debug_enable` | `false` | | Set to `true` to cap the renewal threshold at one minute and include `ev_session_used` and `ev_session_renewed` when an audit destination is configured. |
+| `plogin_debug_enable` | `false` | | Set to `true` to enable the Persistent Login preferences section, cap the renewal threshold at one minute, and include `ev_session_used` and `ev_session_renewed` when an audit destination is configured. |
 | `plogin_netmask_whitelist` | `array()` | | IPv4 CIDR list (e.g. `'10.0.0.0/8'`). When non-empty, the plugin is only active for clients in these ranges. |
 
 The persistent login cookie is always `Secure` and `HttpOnly`,
@@ -148,10 +148,10 @@ names such as `_pt` are ignored; users must sign in and opt in again.
 
 ### Secret and revoke issued tokens
 
-The token encryption key is derived (HKDF-SHA256) from `plogin_secret`. When it is
-empty, Roundcube's `des_key` is used instead. The plugin disables itself if no
-secret of at least 32 bytes is available, or if `des_key` still has Roundcube's
-default value. A dedicated random secret of 32 bytes or more is recommended:
+The token encryption key is derived (HKDF-SHA256) from the required
+`plogin_secret`. It must be a string of at least 32 bytes. If it is missing or
+invalid, the plugin disables itself and reports the error to PHP's error log;
+it never falls back to Roundcube's `des_key`. Generate a dedicated random secret:
 
 ```sh
 openssl rand -base64 64
@@ -162,8 +162,14 @@ $config['plogin_secret'] = '<output of the command above>';
 ```
 
 > [!WARNING]
-> Changing the secret (or Roundcube `des_key` when used as fallback) invalidates all
+> Changing the secret invalidates all
 > persistent login browser cookies. This is the only way to revoke issued tokens because the plugin is server-side stateless (no database session information is stored).
+
+Installations previously using the `des_key` fallback must now configure
+`plogin_secret`. A newly generated secret invalidates their existing persistent
+cookies. To retain those cookies during migration, explicitly set
+`plogin_secret` to the previous `des_key` if it is at least 32 bytes; a
+separate random secret is recommended when token invalidation is acceptable.
 
 ### Audit log
 
@@ -219,12 +225,14 @@ omit the field. This is a pseudonymous cookie identifier, not a physical device
 ID or anonymous data. The UUIDv7 timestamp reveals when the ID was created, to
 the millisecond, and is used as the absolute-lifetime baseline.
 
-To find your current browser's ID, open **Settings → Preferences →
+When `plogin_debug_enable` is the boolean `true`, find your current browser's
+ID under **Settings → Preferences →
 Persistent Login**. This read-only section shows the same `client_id` as the
 audit log, and **Client created** shows when it was created (from the UUIDv7
 timestamp, with day and month names in the user's Roundcube language via
 PHP's `intl` extension; English when `intl` is unavailable), even when audit
-logging and debug mode are off. It requires a valid, unexpired remembered
+logging is off. The section is unavailable and does not decrypt the cookie
+when debug mode is off. It requires a valid, unexpired remembered
 cookie for the signed-in account and IMAP server. If there is no usable ID, the
 section says it is unavailable. Viewing the section
 does not renew the cookie or write an audit event.
@@ -294,7 +302,7 @@ Version 6 is a breaking release:
    | `ifpl_login_expire` (seconds) | `plogin_expire_time_min` (**minutes**, divide the old value by 60) |
    | `ifpl_cookie_name` | `plogin_cookie_name` (the `__Host-` prefix is always added, e.g. `_pt` becomes `__Host-_pt`) |
    | `ifpl_netmask_whitelist` | `plogin_netmask_whitelist` |
-   | (new) | `plogin_secret`, needs to be at least 32 characters |
+   | (new) | `plogin_secret`, required and at least 32 bytes |
    | `ifpl_use_auth_tokens`, `db_table_auth_tokens` | removed (no database) |
 
    The `auth_tokens` database table is no longer used and can be dropped.

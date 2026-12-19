@@ -22,9 +22,6 @@ class rc_persistent_login extends rcube_plugin
 	private const COOKIE_DEFAULT_NAME = 'plogin';
 	private const PREFERENCES_SECTION = 'plogin_persistent_login';
 
-	// Roundcube's well-known default des_key; never accept it as JWT secret.
-	const DEFAULT_DES_KEY = 'rcmail-!24ByteDESkey*Str';
-
 	// registered tasks for this plugin.
 	public $task = 'login|logout|mail|settings|addressbook|contacts';
 
@@ -121,12 +118,11 @@ class rc_persistent_login extends rcube_plugin
 		}
 		$this->cookie_name = self::COOKIE_PREFIX . $cookie_name;
 
-		$secret = (string) $rcmail->config->get('plogin_secret', '');
-		if ($secret === '') {
-			$secret = (string) $rcmail->config->get('des_key', '');
-			if ($secret === self::DEFAULT_DES_KEY) {
-				$secret = '';
-			}
+		$secret = $rcmail->config->get('plogin_secret', '');
+		if (!is_string($secret) || strlen($secret) < persistent_login_jwt::MIN_SECRET_LEN) {
+			error_log('rc_persistent_login disabled: "plogin_secret" is required and must be a string of at least '
+				. persistent_login_jwt::MIN_SECRET_LEN . ' bytes');
+			return;
 		}
 		try {
 			$this->session = new persistent_login_session(
@@ -134,7 +130,7 @@ class rc_persistent_login extends rcube_plugin
 		}
 		catch (persistent_login_jwt_exception $e) {
 			// abort plugin initialization
-			error_log('rc_persistent_login disabled: no usable secret configured ("plogin_secret" or "des_key"): ' . $e->getMessage());
+			error_log('rc_persistent_login disabled: unable to initialize encryption: ' . $e->getMessage());
 			return;
 		}
 
@@ -178,8 +174,10 @@ class rc_persistent_login extends rcube_plugin
 		$this->add_hook('logout_after', array($this, 'logout_after'));
 		$this->add_hook('keep_alive', array($this, 'renew_persistent_cookie'));
 		$this->add_hook('refresh', array($this, 'renew_persistent_cookie'));
-		$this->add_hook('preferences_sections_list', array($this, 'preferences_sections_list'));
-		$this->add_hook('preferences_list', array($this, 'preferences_list'));
+		if ($this->debug_enabled) {
+			$this->add_hook('preferences_sections_list', array($this, 'preferences_sections_list'));
+			$this->add_hook('preferences_list', array($this, 'preferences_list'));
+		}
 		if ($this->debug_enabled && $this->has_audit_destination()) {
 			$this->add_hook('ready', array($this, 'audit_mailbox_load'));
 		}
@@ -365,6 +363,9 @@ class rc_persistent_login extends rcube_plugin
 
 	public function preferences_sections_list(array $args): array
 	{
+		if (!$this->debug_enabled) {
+			return $args;
+		}
 		$this->add_texts('localization');
 		$args['list'][self::PREFERENCES_SECTION] = array(
 			'id' => self::PREFERENCES_SECTION,
@@ -375,7 +376,7 @@ class rc_persistent_login extends rcube_plugin
 
 	public function preferences_list(array $args): array
 	{
-		if (($args['section'] ?? null) !== self::PREFERENCES_SECTION) {
+		if (!$this->debug_enabled || ($args['section'] ?? null) !== self::PREFERENCES_SECTION) {
 			return $args;
 		}
 

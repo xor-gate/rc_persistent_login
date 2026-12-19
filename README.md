@@ -63,12 +63,16 @@ Plugin configuration options:
 
 | Option                     | Default     | Description                                                     |
 |----------------------------|-------------|-----------------------------------------------------------------|
-| `plogin_secret`            | (required)  | Server side 32-char (minimal) security secret (for encryption)  |
+| `plogin_secret`            | (required)  | Random server-side encryption secret, at least 32 bytes         |
 | `plogin_expire_min`        | `4320` (3d) | Persistent login (cookie) expire time in minutes (cookie & JWT) |
 | `plogin_audit_log_file`    | `''`        | Optional local JSON Lines audit log                              |
 | `plogin_audit_log`         | `''`        | Optional HTTPS JSON webhook URL (HTTP allowed only in debug)    |
-| `plogin_debug_enable`      | `false`     | Enable debug audit events and shorter renewal threshold         |
+| `plogin_debug_enable`      | `false`     | Enable debug preferences, audit events and shorter renewal threshold |
 | `plogin_max_lifetime_days` | `30`        | Absolute persistent maximum login age (from UUIDv7 client ID creation time) |
+
+`plogin_secret` must be configured: otherwise the plugin is disabled and an
+error is written to PHP's error log. See [Secret and revoke issued tokens](./docs/design-details.md#secret-and-revoke-issued-tokens)
+for setup and migration from the former `des_key` fallback.
 
 ## Upgrading from `github.com/mfreiholz/persistent_login`
 

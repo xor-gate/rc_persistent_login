@@ -35,9 +35,10 @@ $config['plogin_max_lifetime_days'] = 30;
 // default is used.
 //$config['plogin_cookie_name'] = 'plogin';
 
-// Secret used to derive the encryption key of the persistent login token (JWT).
-// At least 32 bytes, 32+ random bytes recommended, e.g. `openssl rand -base64 32`.
-// When empty, Roundcube's "des_key" is used. Changing it revokes all tokens.
+// Required secret used to derive the encryption key of the persistent login
+// token (JWT). At least 32 bytes; generate a random secret, e.g.
+// `openssl rand -hex 32`. Changing it revokes all tokens. If absent or
+// invalid, the plugin is disabled and an error is written to PHP's error log.
 $config['plogin_secret'] = '';
 
 // Optional JSON Lines audit log. Use an absolute local path outside the web root.
@@ -52,6 +53,7 @@ $config['plogin_audit_log'] = '';
 // Cap the renewal threshold at one minute; shorter half-lifetimes still apply.
 // Also log successful remembered sign-ins, cookie renewals, and validated
 // mailbox page loads when an audit destination is configured.
+// Enable the read-only Persistent Login preferences section.
 $config['plogin_debug_enable'] = false;
 
 // List of allowed IP masks

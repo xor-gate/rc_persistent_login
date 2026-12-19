@@ -1,5 +1,8 @@
 # Security audit: rc_persistent_login
 
+This is a historical audit. The current plugin requires `plogin_secret` and no
+longer falls back to Roundcube's `des_key`; see the current configuration guide.
+
 Information of the preformed security audit:
 
 | | |
