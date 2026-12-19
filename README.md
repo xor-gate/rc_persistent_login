@@ -16,6 +16,18 @@ selfhost [Roundcube Webmail][roundcube] instances.
 > The plugin is mostly dependency free, for requirements in the PHP [`composer.json`](./composer.json) file. This makes future security problems easier to audit, and supply chain
 > attacks are less likely.
 
+## Features
+
+- Database-less as all state is stored securely in an encrypted browser cookie for the web client
+- Secure client IP-based roaming support (stored previous and current IP)
+- Anonymous client ID using UUIDv7 algorithm
+- Secured cookie using JSON Web Token (JWT) using AES256-GCM encryption
+- Simple audit event logging for enhanced security (Events JSON encoded written to local text file)
+- Persistent login session is locked/secured on the following:
+  - Server-side encryption of the session information using a single secret (IMAP username & password)
+  - Current IP-address, previous IP-address is used to refresh the JWT cookie
+  - HTTP user agent SHA256 hash (saves a few hundred bytes in the cookie)
+
 ## Installation
 
 ### Composer (recommended)
@@ -45,7 +57,16 @@ $config['plugins'] = array('rc_persistent_login');
 
 Persistent login requires HTTPS. Enable Roundcube's `force_https` to redirect
 HTTP requests, and configure Roundcube to recognize HTTPS if it terminates at
-a trusted reverse proxy. No database is required.
+a trusted reverse proxy.
+
+Plugin configuration options:
+
+| Option                | Default    | Description                                                    |
+|-----------------------|------------|----------------------------------------------------------------|
+| `plogin_secret`       | (required) | Server side 32-char (minimal) security secret (for encryption) |
+| `plogin_debug_enable` | `false`    | Debug (audit) logging (via `plogin_audit_log` config, or PHP)  | 
+| `plogin_expire_min`   | 4320 (3d)  | Persistent login expire time in minutes (cookie & JWT)         |
+| `plogin_audit_log`    | ""         | filepath, webhook HTTPS URL                                    |
 
 ## Upgrading from `github.com/mfreiholz/persistent_login`
 
