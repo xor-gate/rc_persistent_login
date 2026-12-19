@@ -55,7 +55,3 @@ $config['plogin_audit_log'] = '';
 // mailbox page loads when an audit destination is configured.
 // Enable the read-only Persistent Login preferences section.
 $config['plogin_debug_enable'] = false;
-
-// List of allowed IP masks
-// e.g.: '127.0.0.1/32', '10.10.0.0/24', '1.1.1.0/24'
-$config['plogin_netmask_whitelist'] = array();

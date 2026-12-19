@@ -482,15 +482,6 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertNotEmpty($this->plugin()->hooks);
 	}
 
-	public function testInitHonoursNetmaskWhitelist()
-	{
-		rcmail::get_instance()->config->values['plogin_netmask_whitelist'] = array('10.0.0.0/8');
-		$this->assertSame(array(), $this->plugin()->hooks);
-
-		$_SERVER['REMOTE_ADDR'] = '10.1.2.3';
-		$this->assertNotEmpty($this->plugin()->hooks);
-	}
-
 	public function testLoginWithRememberMeSetsEncryptedJwtCookie()
 	{
 		$plugin = $this->plugin();

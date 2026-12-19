@@ -116,8 +116,7 @@ login. This does not change how Roundcube handles already-active sessions.
 
 Roaming reads `REMOTE_ADDR` and ignores raw forwarding headers. Behind a
 reverse proxy, configure trusted infrastructure to set `REMOTE_ADDR` to the
-client address if you want roaming to detect client network changes. The
-separate IP whitelist is unchanged.
+client address if you want roaming to detect client network changes.
 
 The refresh token is part of the encrypted cookie, not a second credential.
 The User-Agent can be copied, and neither an IP change nor the previous IP
@@ -139,7 +138,6 @@ the keys in Roundcube's main `config/config.inc.php`.
 | `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
 | `plogin_audit_log` | `''` | | Optional HTTPS webhook URL for JSON audit events; HTTP is allowed only in debug mode. |
 | `plogin_debug_enable` | `false` | | Set to `true` to enable the Persistent Login preferences section, cap the renewal threshold at one minute, and include `ev_session_used` and `ev_session_renewed` when an audit destination is configured. |
-| `plogin_netmask_whitelist` | `array()` | | IPv4 CIDR list (e.g. `'10.0.0.0/8'`). When non-empty, the plugin is only active for clients in these ranges. |
 
 The persistent login cookie is always `Secure` and `HttpOnly`,
 with `Path=/`, no `Domain`, and Roundcube's session `SameSite` policy. This also
@@ -301,7 +299,6 @@ Version 6 is a breaking release:
    |---------|---------|
    | `ifpl_login_expire` (seconds) | `plogin_expire_time_min` (**minutes**, divide the old value by 60) |
    | `ifpl_cookie_name` | `plogin_cookie_name` (the `__Host-` prefix is always added, e.g. `_pt` becomes `__Host-_pt`) |
-   | `ifpl_netmask_whitelist` | `plogin_netmask_whitelist` |
    | (new) | `plogin_secret`, required and at least 32 bytes |
    | `ifpl_use_auth_tokens`, `db_table_auth_tokens` | removed (no database) |
 

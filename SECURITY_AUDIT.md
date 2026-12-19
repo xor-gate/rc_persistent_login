@@ -14,9 +14,8 @@ Information of the preformed security audit:
 
 Status legend: **Fixed** = resolved by this change, **Open** = still present, **Accepted** = inherent to the design, documented.
 
-This change removes the database mode and replaces the cookie format with an
-encrypted JWT. Every other finding is reported only and intentionally left
-unchanged.
+The database mode was removed and the cookie format replaced with an encrypted
+JWT. Finding statuses below include subsequent fixes.
 
 ## Summary
 
@@ -25,7 +24,7 @@ unchanged.
 | PL-01 | High | Cookie protected by unauthenticated (malleable) CBC encryption | Fixed |
 | PL-02 | High | Database "auth token" mode: predictable tokens, credentials stored in DB | Fixed (removed) |
 | PL-03 | High | Password-equivalent credential stored client-side | Accepted |
-| PL-04 | Medium | IP whitelist bypass via spoofed `X-Forwarded-For` | Open |
+| PL-04 | Medium | IP whitelist bypass via spoofed `X-Forwarded-For` | Fixed (option removed) |
 | PL-05 | Medium | No absolute lifetime: sliding expiry allows indefinite login | Fixed |
 | PL-06 | Medium | No server-side revocation of individual tokens | Accepted |
 | PL-07 | Medium | Stale cookie is not removed after a failed IMAP login | Fixed |
@@ -33,7 +32,7 @@ unchanged.
 | PL-09 | Low | IMAP `host` from cookie not checked against configured hosts | Open |
 | PL-10 | Low | Cookie removal silently skipped when headers are already sent | Fixed |
 | PL-11 | Low | Username written to error log | Fixed |
-| PL-12 | Low | IP range check is IPv4-only and fails open for `0.0.0.0/x` on malformed input | Open |
+| PL-12 | Low | IPv4-only IP range check fails open on malformed input | Fixed (option removed) |
 | PL-13 | Info | Composer metadata: plain-HTTP repository, upstream package name | Fixed |
 | PL-14 | Info | Client-side HTML built by string concatenation | Accepted |
 
@@ -107,15 +106,14 @@ the JWE.
 "not on public computers" hint. Long term, IMAP auth via OAuth refresh tokens
 or app passwords would avoid storing the primary password.
 
-## PL-04: IP whitelist bypass via `X-Forwarded-For` (Medium, Open)
+## PL-04: IP whitelist bypass via `X-Forwarded-For` (Medium, Fixed)
 
-`remote_addr()` (rc_persistent_login.php:362) prefers the client-controlled
-`X-Forwarded-For` header over `REMOTE_ADDR`. Any client can send
-`X-Forwarded-For: 10.0.0.1` and satisfy `plogin_netmask_whitelist`. The header
-can also be a comma-separated list, which the code doesn't handle.
+The former IP restriction trusted the client-controlled `X-Forwarded-For`
+header, allowing clients to spoof an allowed address.
 
-**Recommendation:** use `rcube_utils::remote_addr()`, which honours Roundcube's
-`proxy_whitelist`, or use `REMOTE_ADDR` only.
+**Fix:** `plogin_netmask_whitelist` and its address check were removed. The
+plugin no longer restricts availability by client network; enforce any required
+network restrictions in trusted infrastructure.
 
 ## PL-05: No absolute lifetime (Medium, Fixed)
 
@@ -159,7 +157,7 @@ This does not supersede findings outside the roaming flow.
 | Check | Result |
 |-------|--------|
 | Claim validation and cookie lifecycle | JWE integrity and standard claims are checked before using roaming claims. Missing or malformed roaming claims, invalid request metadata, and a User-Agent mismatch reject remembered credentials and request cookie expiry. Merely presenting a cookie cannot trigger renewal. Roundcube's `login_after` hook writes a replacement only after a successful login. |
-| Client address trust | Roaming validates and normalizes both IPv4 and IPv6 and reads only `REMOTE_ADDR`. A proxy must set it using trusted client-address handling. This does not address the separate whitelist behavior in PL-04 or PL-12. |
+| Client address trust | Roaming validates and normalizes both IPv4 and IPv6 and reads only `REMOTE_ADDR`. A proxy must set it using trusted client-address handling. |
 | Token generation and disclosure | Each rotation generates 32 random bytes with PHP's `random_bytes`. Current and previous IPs, the User-Agent hash, and the refresh token are stored inside the authenticated encrypted cookie. Roaming rejection logs report only the reason, not those values or the login credentials. |
 | Browser binding and replay (Accepted) | The User-Agent is not a secret or proof of possession. The previous IP is informational and does not restrict which new IPs are accepted. The server stores no latest refresh token, so a valid copy with a matching User-Agent can still be used after rotation or logout; PL-03 and PL-06 still apply. |
 | Lifetime (Fixed; PL-05) | The UUIDv7 `client_id` timestamp is preserved across remembered sign-ins, renewal and roaming. `plogin_max_lifetime_days` caps both token use and renewed expiry; missing or invalid UUIDv7 IDs are rejected. |
@@ -210,16 +208,12 @@ this does not cause the plugin to accept a rejected cookie.
 The old code logged `unable to set persistent login cookie for user "<username>"`.
 The new code logs neither usernames nor token contents.
 
-## PL-12: IP range check limitations (Low, Open)
+## PL-12: IP range check limitations (Low, Fixed)
 
-`ip_in_range()` (rc_persistent_login.php:348) uses `ip2long()`, so it is
-IPv4-only. For IPv6 or malformed input `ip2long()` returns `false`, which is
-treated as `0` and matches ranges such as `0.0.0.0/8`. A non-numeric netmask
-isn't validated either.
+The former IPv4-only range check treated invalid addresses as zero and could
+match them against an allowed range.
 
-**Recommendation:** validate with `filter_var(..., FILTER_VALIDATE_IP)`, return
-`false` for invalid input, and add IPv6 CIDR support (for example
-`rcube_utils::check_ip()`-style logic or `inet_pton` comparisons).
+**Fix:** removing `plogin_netmask_whitelist` also removed the range check.
 
 ## PL-13: Composer metadata (Info, Fixed)
 
@@ -271,7 +265,7 @@ make test
 
 `tests/PersistentLoginPluginTest.php` covers:
 
-- hook registration, the secret fallback and the IP whitelist
+- hook registration and required secret validation
 - cookie issuance, refresh and logout
 - rejection of legacy, expired, foreign-key and malformed cookies
 - startup redirect behaviour, with no database access

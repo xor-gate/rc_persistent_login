@@ -61,6 +61,9 @@ a trusted reverse proxy.
 
 Plugin configuration options:
 
+The plugin no longer restricts its availability by client network. Configure
+any required network access restrictions in trusted infrastructure.
+
 | Option                     | Default     | Description                                                     |
 |----------------------------|-------------|-----------------------------------------------------------------|
 | `plogin_secret`            | (required)  | Random server-side encryption secret, at least 32 bytes         |

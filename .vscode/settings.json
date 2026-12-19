@@ -1,0 +1,4 @@
+{
+	"phpunit.phpunit": ".test-vendor/bin/phpunit",
+	"phpunit.testExplorer.enabled": false
+}
