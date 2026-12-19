@@ -51,7 +51,7 @@ final readonly class persistent_login_audit_log_entry implements JsonSerializabl
 			|| !is_int($entry->timestamp ?? null)
 			|| (property_exists($entry, 'context') && !is_string($entry->context) && !$entry->context instanceof stdClass)
 			|| (property_exists($entry, 'client_id')
-				&& (!is_string($entry->client_id) || !preg_match('/\A[0-9a-f]{32}\z/', $entry->client_id)))
+				&& (!is_string($entry->client_id) || !preg_match('/\A(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\z/', $entry->client_id)))
 			|| (property_exists($entry, 'expires_at') && !is_int($entry->expires_at))
 		) {
 			throw new UnexpectedValueException('Invalid audit entry fields');

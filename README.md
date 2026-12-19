@@ -172,27 +172,31 @@ optional `context` string or object. Older records remain readable without
 migration.
 
 Events associated with a verified remembered browser can also contain
-`client_id`, a 32-character lowercase hex string. It comes from HMAC-SHA-256
-using a key derived from the effective plugin secret and a 256-bit random salt
-stored only in the encrypted token. The log contains neither the salt nor
-the raw IP or User-Agent. This field does not require debug mode; the existing
-rules for which events are logged still apply.
+`client_id`, a lowercase [UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7)
+(e.g. `017f22e2-79b0-7cc3-98c4-dc0c0c07398f`). It is generated with 74 random
+bits when the persistent cookie is first issued and stored in the encrypted
+token. The log contains neither the raw IP nor the User-Agent. This field
+does not require debug mode; the existing rules for which events are logged
+still apply. Older log records with a 32-character hex `client_id` remain
+readable.
 
 The ID stays the same through remembered sign-ins, renewals, and IP changes.
 Separate browser sessions get different IDs, even with the same username and
 User-Agent. Logging out, clearing the cookie, or letting it expire means the
 next opt-in gets a new ID. An older valid copy of the cookie still carries the
-same ID. Existing tokens acquire an ID on their next successful reissue;
-events without a verified identifier simply omit the field. This is a
-pseudonymous cookie identifier, not a physical device ID or anonymous data.
-Rotating the effective plugin secret also changes the HMAC key and makes
-tokens issued with the previous secret unusable.
+same ID. Tokens without a valid UUIDv7 `client_id` (including tokens issued by
+earlier versions) get a new ID on their next successful reissue; events
+without a verified identifier simply omit the field. This is a pseudonymous
+cookie identifier, not a physical device ID or anonymous data. The UUIDv7
+timestamp reveals when the ID was created, to the millisecond.
 
 To find your current browser's ID, open **Settings → Preferences →
 Persistent Login**. This read-only section shows the same `client_id` as the
-audit log, even when audit logging and debug mode are off. It requires a
-valid, unexpired remembered cookie for the signed-in account and IMAP
-server. If there is no usable ID (for example, an older cookie that has not
+audit log, and **Client created** shows when it was created (from the UUIDv7
+timestamp, with day and month names in the user's Roundcube language via
+PHP's `intl` extension; English when `intl` is unavailable), even when audit
+logging and debug mode are off. It requires a valid, unexpired remembered
+cookie for the signed-in account and IMAP server. If there is no usable ID (for example, an older cookie that has not
 been reissued), the section says it is unavailable. Viewing the section
 does not renew the cookie or write an audit event.
 

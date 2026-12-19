@@ -65,7 +65,7 @@ class PersistentLoginAuditLoggerTest extends TestCase
 		$event = persistent_login_audit_log_event_id::ev_session_used;
 		$first = new persistent_login_audit_log_entry(persistent_login_audit_log_event_id::ev_session_created, 'alice', 1);
 		$second = new persistent_login_audit_log_entry($event, 'alice', 2, array('detail' => str_repeat('x', 17000)));
-		$other = new persistent_login_audit_log_entry($event, 'Alice', 3);
+		$other = new persistent_login_audit_log_entry($event, 'Alice', 3, client_id: '017f22e2-79b0-7cc3-98c4-dc0c0c07398f');
 		$third = new persistent_login_audit_log_entry(persistent_login_audit_log_event_id::ev_session_created, 'alice', 4,
 			client_id: str_repeat('ab', 16), expires_at: 300);
 		foreach (array(
@@ -123,6 +123,8 @@ class PersistentLoginAuditLoggerTest extends TestCase
 			'uppercase client ID' => array(array('client_id' => str_repeat('A', 32))),
 			'short client ID' => array(array('client_id' => str_repeat('a', 31))),
 			'null client ID' => array(array('client_id' => null)),
+			'uppercase UUIDv7 client ID' => array(array('client_id' => '017F22E2-79B0-7CC3-98C4-DC0C0C07398F')),
+			'UUIDv4 client ID' => array(array('client_id' => '017f22e2-79b0-4cc3-98c4-dc0c0c07398f')),
 			'string expiry' => array(array('expires_at' => '300')),
 		);
 	}

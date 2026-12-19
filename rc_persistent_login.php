@@ -38,7 +38,6 @@ class rc_persistent_login extends rcube_plugin
 
 	private persistent_login_session $session;
 	private ?persistent_login_audit_logger $audit_logger = null;
-	private string $audit_client_id_key;
 	private bool $debug_enabled = false;
 
 	// temporary variable to hold the login information from "authenticate()" method
@@ -46,7 +45,7 @@ class rc_persistent_login extends rcube_plugin
 	private $authenticate_args = array();
 
 	private ?array $roaming_claims = null;
-	private ?string $audit_salt = null;
+	private ?UUIDv7 $client_id = null;
 	private bool $roaming_ip_changed = false;
 	private bool $roaming_cookie_replaced = false;
 
@@ -123,7 +122,6 @@ class rc_persistent_login extends rcube_plugin
 			return;
 		}
 
-		$this->audit_client_id_key = hash_hkdf('sha256', $secret, 32, 'rc_persistent_login/audit-client-id/v1');
 		$filename = $rcmail->config->get('plogin_audit_log_file', '');
 		$this->debug_enabled = $rcmail->config->get('plogin_debug_enable', false) === true;
 		$this->audit_logger = null;
@@ -198,7 +196,7 @@ class rc_persistent_login extends rcube_plugin
 	{
 		$this->authenticate_args = $args;
 		$this->roaming_claims = null;
-		$this->audit_salt = null;
+		$this->client_id = null;
 		$this->roaming_ip_changed = false;
 
 		// check for auth_token cookie.
@@ -234,7 +232,7 @@ class rc_persistent_login extends rcube_plugin
 		$password = rcmail::get_instance()->decrypt($remembered['encrypted_password']);
 		if (!is_string($password) || $password === '') {
 			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error,
-				$remembered['user'], $remembered['audit_salt']);
+				$remembered['user'], $remembered['client_id']);
 			return $args;
 		}
 
@@ -247,7 +245,7 @@ class rc_persistent_login extends rcube_plugin
 		$args['abort'] = false;
 		$this->authenticate_args = $args;
 		$this->roaming_claims = $remembered['roaming'];
-		$this->audit_salt = $remembered['audit_salt'];
+		$this->client_id = $remembered['client_id'];
 		$this->roaming_ip_changed = $remembered['rotated'];
 
 		return $args;
@@ -258,7 +256,7 @@ class rc_persistent_login extends rcube_plugin
 		$replace_cookie = $this->debug_enabled && $this->audit_logger !== null
 			&& $this->roaming_claims !== null && $this->roaming_ip_changed;
 		if ($this->debug_enabled && $this->roaming_claims !== null) {
-			$this->audit_session_used($this->authenticate_args['user'], $this->roaming_ip_changed, $this->audit_salt);
+			$this->audit_session_used($this->authenticate_args['user'], $this->roaming_ip_changed, $this->client_id);
 		}
 		if ($this->roaming_claims !== null || rcube_utils::get_input_value('_plogin', rcube_utils::INPUT_POST)) {
 			$this->set_persistent_cookie($replace_cookie);
@@ -307,11 +305,11 @@ class rc_persistent_login extends rcube_plugin
 			return $args;
 		}
 
-		$audit_salt = $this->write_persistent_cookie($remembered['user'], $remembered['host'],
-			$remembered['encrypted_password'], $expires, $remembered['roaming'], $remembered['rotated'], $remembered['audit_salt']);
-		if ($audit_salt !== null && $this->debug_enabled) {
+		$client_id = $this->write_persistent_cookie($remembered['user'], $remembered['host'],
+			$remembered['encrypted_password'], $expires, $remembered['roaming'], $remembered['rotated'], $remembered['client_id']);
+		if ($client_id !== null && $this->debug_enabled) {
 			$this->audit(persistent_login_audit_log_event_id::ev_session_renewed, $remembered['user'],
-				array('ip_changed' => $remembered['rotated']), $audit_salt);
+				array('ip_changed' => $remembered['rotated']), $client_id);
 		}
 		return $args;
 	}
@@ -360,12 +358,17 @@ class rc_persistent_login extends rcube_plugin
 		$created = $remembered === null
 			? htmlspecialchars($this->gettext('plogin_expire_time_unavailable'))
 			: $this->format_time_entry($remembered['issued_at'], $this->creation_description($remembered['issued_at']));
+		$client_id = $remembered['client_id'] ?? null;
 		$args['blocks'][self::PREFERENCES_SECTION] = array(
 			'name' => htmlspecialchars($this->gettext('plogin_preferences')),
 			'options' => array(
 				'plogin_client_id' => array(
 					'title' => htmlspecialchars($this->gettext('plogin_client_id')),
-					'content' => htmlspecialchars($this->derive_client_id($remembered['audit_salt'] ?? null)
+					'content' => htmlspecialchars($client_id?->toString() ?? $this->gettext('plogin_client_id_unavailable')),
+				),
+				'plogin_client_created' => array(
+					'title' => htmlspecialchars($this->gettext('plogin_client_created')),
+					'content' => htmlspecialchars($client_id?->format(locale: $_SESSION['language'] ?? null)
 						?? $this->gettext('plogin_client_id_unavailable')),
 				),
 				'plogin_created_time' => array(
@@ -468,16 +471,16 @@ class rc_persistent_login extends rcube_plugin
 		}
 
 		if ($remembered['user'] === ($user->data['username'] ?? null)) {
-			$this->audit_session_used($remembered['user'], $remembered['rotated'], $remembered['audit_salt']);
+			$this->audit_session_used($remembered['user'], $remembered['rotated'], $remembered['client_id']);
 			if ($remembered['rotated']) {
 				if ($remembered['expires'] <= time()) {
 					error_log('unable to replace persistent login cookie: token has expired');
 					$this->audit(persistent_login_audit_log_event_id::ev_session_error, $remembered['user'],
-						audit_salt: $remembered['audit_salt']);
+						client_id: $remembered['client_id']);
 				}
 				else {
 					$this->write_persistent_cookie($remembered['user'], $remembered['host'],
-						$remembered['encrypted_password'], $remembered['expires'], $remembered['roaming'], true, $remembered['audit_salt']);
+						$remembered['encrypted_password'], $remembered['expires'], $remembered['roaming'], true, $remembered['client_id']);
 				}
 			}
 		}
@@ -490,7 +493,7 @@ class rc_persistent_login extends rcube_plugin
 		if ($this->roaming_claims !== null) {
 			$this->roaming_claims = null;
 			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error,
-				$this->authenticate_args['user'], $this->audit_salt);
+				$this->authenticate_args['user'], $this->client_id);
 		}
 
 		return $args;
@@ -500,13 +503,13 @@ class rc_persistent_login extends rcube_plugin
 	{
 		$had_cookie = $this->is_persistent_cookie_available();
 		$username = $args['user'] ?? null;
-		$audit_salt = null;
+		$client_id = null;
 		if ($had_cookie && $this->audit_logger !== null && is_string($username) && $username !== '') {
 			try {
 				$remembered = $this->session->resume(
 					$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
 				if ($remembered['user'] === $username) {
-					$audit_salt = $remembered['audit_salt'];
+					$client_id = $remembered['client_id'];
 				}
 			}
 			catch (persistent_login_jwt_exception | persistent_login_session_roaming_exception $e) {
@@ -517,23 +520,23 @@ class rc_persistent_login extends rcube_plugin
 		if ($had_cookie) {
 			$this->audit(
 				$removed ? persistent_login_audit_log_event_id::ev_session_destroy : persistent_login_audit_log_event_id::ev_session_error,
-				$username, audit_salt: $audit_salt);
+				$username, client_id: $client_id);
 		}
 
 		return $args;
 	}
 
-	private function audit_session_used(string $username, bool $ip_changed, ?string $audit_salt): void
+	private function audit_session_used(string $username, bool $ip_changed, ?UUIDv7 $client_id): void
 	{
-		$this->audit(persistent_login_audit_log_event_id::ev_session_used, $username, audit_salt: $audit_salt);
+		$this->audit(persistent_login_audit_log_event_id::ev_session_used, $username, client_id: $client_id);
 		if ($ip_changed) {
-			$this->audit(persistent_login_audit_log_event_id::ev_session_used, $username, 'ip address changed', $audit_salt);
+			$this->audit(persistent_login_audit_log_event_id::ev_session_used, $username, 'ip address changed', $client_id);
 		}
 	}
 
 	private function audit(
 		persistent_login_audit_log_event_id $event, mixed $username, array|string $context = array(),
-		?string $audit_salt = null, ?int $expires_at = null
+		?UUIDv7 $client_id = null, ?int $expires_at = null
 	): void {
 		if ($this->audit_logger === null || !is_string($username) || $username === '') {
 			return;
@@ -541,7 +544,7 @@ class rc_persistent_login extends rcube_plugin
 		try {
 			$this->audit_logger->log(
 				new persistent_login_audit_log_entry(
-					$event, $username, time(), $context, $this->derive_client_id($audit_salt), $expires_at
+					$event, $username, time(), $context, $client_id?->toString(), $expires_at
 				)
 			);
 		}
@@ -550,16 +553,10 @@ class rc_persistent_login extends rcube_plugin
 		}
 	}
 
-	private function derive_client_id(?string $audit_salt): ?string
-	{
-		return $audit_salt === null ? null
-			: substr(hash_hmac('sha256', hex2bin($audit_salt), $this->audit_client_id_key), 0, 32);
-	}
-
-	private function reject_persistent_cookie(persistent_login_audit_log_event_id $event, string $username, ?string $audit_salt = null): void
+	private function reject_persistent_cookie(persistent_login_audit_log_event_id $event, string $username, ?UUIDv7 $client_id = null): void
 	{
 		$this->unset_persistent_cookie();
-		$this->audit($event, $username, audit_salt: $audit_salt);
+		$this->audit($event, $username, client_id: $client_id);
 	}
 
 	///////////////////////////////////////////////////////////////////////////
@@ -616,30 +613,30 @@ class rc_persistent_login extends rcube_plugin
 
 		$expires = time() + $this->expire_time_min * 60;
 		$username = (string) $rcmail->user->data['username'];
-		$audit_salt = $username === ($this->authenticate_args['user'] ?? null) ? $this->audit_salt : null;
+		$client_id = $username === ($this->authenticate_args['user'] ?? null) ? $this->client_id : null;
 		$this->write_persistent_cookie($username, (string) $host, (string) $_SESSION['password'],
-			$expires, $this->roaming_claims, $replace, $audit_salt);
+			$expires, $this->roaming_claims, $replace, $client_id);
 	}
 
 	private function write_persistent_cookie(
-		string $username, string $host, string $encrypted_password, int $expires, ?array $roaming, bool $replace, ?string $audit_salt
-	): ?string {
+		string $username, string $host, string $encrypted_password, int $expires, ?array $roaming, bool $replace, ?UUIDv7 $client_id
+	): ?UUIDv7 {
 		try {
-			$issued_salt = $audit_salt ?? bin2hex(random_bytes(32));
+			$issued_id = $client_id ?? (new UUIDv7())->create();
 			// the password is kept in Roundcube's session encryption format.
 			$token = $this->session->issue(
 				$username, $host, $encrypted_password,
-				$expires, $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null, $roaming, $issued_salt);
+				$expires, $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null, $roaming, $issued_id);
 		}
 		catch (persistent_login_jwt_exception | persistent_login_roaming_exception | \Random\RandomException $e) {
 			error_log('unable to create persistent login token: ' . $e->getMessage());
-			$this->audit(persistent_login_audit_log_event_id::ev_session_error, $username, audit_salt: $audit_salt);
+			$this->audit(persistent_login_audit_log_event_id::ev_session_error, $username, client_id: $client_id);
 			return null;
 		}
 
 		if (!$this->set_cookie($this->cookie_name, $token, $expires)) {
 			error_log('unable to set persistent login cookie');
-			$this->audit(persistent_login_audit_log_event_id::ev_session_error, $username, audit_salt: $audit_salt);
+			$this->audit(persistent_login_audit_log_event_id::ev_session_error, $username, client_id: $client_id);
 			return null;
 		}
 		if ($replace) {
@@ -647,9 +644,9 @@ class rc_persistent_login extends rcube_plugin
 		}
 		if ($replace || $roaming === null) {
 			$this->audit(persistent_login_audit_log_event_id::ev_session_created, $username,
-				audit_salt: $issued_salt, expires_at: $expires);
+				client_id: $issued_id, expires_at: $expires);
 		}
-		return $issued_salt;
+		return $issued_id;
 	}
 
 	/**
