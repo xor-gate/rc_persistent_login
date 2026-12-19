@@ -1,0 +1,9 @@
+# Keep release archives (GitHub/Packagist dist zips, `make dist`) runtime-only.
+/.github           export-ignore
+/docs              export-ignore
+/tests             export-ignore
+/.gitattributes    export-ignore
+/.gitignore        export-ignore
+/AGENTS.md         export-ignore
+/Makefile          export-ignore
+/phpunit.xml.dist  export-ignore

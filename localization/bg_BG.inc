@@ -1,4 +1,4 @@
 <?php
-$labels['ifpl_rememberme'] = 'Запомни ме';
-$labels['ifpl_rememberme_hint'] = 'Използването на тази опция от публични компютри не е препоръчително';
+$labels['plogin_rememberme'] = 'Запомни ме';
+$labels['plogin_rememberme_hint'] = 'Използването на тази опция от публични компютри не е препоръчително';
 ?>

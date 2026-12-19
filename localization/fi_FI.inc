@@ -1,4 +1,4 @@
 <?php
-$labels['ifpl_rememberme'] = 'Pidä minut kirjautuneena';
-$labels['ifpl_rememberme_hint'] = 'Älä käytä tätä asetusta julkisilla tietokoneilla!';
+$labels['plogin_rememberme'] = 'Pidä minut kirjautuneena';
+$labels['plogin_rememberme_hint'] = 'Älä käytä tätä asetusta julkisilla tietokoneilla!';
 ?>

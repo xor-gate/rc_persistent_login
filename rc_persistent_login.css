@@ -1,14 +1,14 @@
 /*
 	Default style
-	Used in case there is no custom skin defined in "persistent_login.js".
+	Used in case there is no custom skin defined in "rc_persistent_login.js".
 */
 
-#ifplcontainer {
+#plogin-container {
 	padding: 3px;
 	text-align: center;
 }
 
-#ifplcontainer label, input {
+#plogin-container label, input {
 	padding: 0;
 	margin: 0;
 	overflow: auto;
@@ -18,7 +18,7 @@
 /*
 	Global style for security hint.
 */
-.ifpl-hint {
+.plogin-hint {
 	background: none repeat scroll 0 0 #fff;
 	font-size: 0.9em;
 	border-radius: 4px;

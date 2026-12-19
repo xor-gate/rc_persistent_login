@@ -3,29 +3,52 @@
 // PERSISTENT LOGIN / REMEMBER ME
 // ----------------------------------
 
-// Time until the peristent login cookie invalidates (in seconds; 60*60*24*3 = 3 days)
-$rcmail_config['ifpl_login_expire'] = 60*60*24*3;
+// Lifetime in MINUTES for both the persistent cookie and the encrypted token
+// (3 * 24 * 60 = 3 days). A successful remembered sign-in resets both expiries.
+// An authenticated keep-alive or mailbox refresh can also renew them before
+// expiry, once the token reaches 24 hours of age or half its lifetime,
+// whichever comes first. No eligible request before expiry means no renewal.
+// Debug mode lowers the 24-hour threshold to one minute, but does not change
+// the lifetime or the browser's refresh interval.
+//
+// At expiry the browser normally discards the cookie. A missing cookie cannot
+// be renewed or audited as an expired token. If the browser still sends it,
+// background renewal will not extend an expired token. Remembered sign-in
+// allows 60 seconds of clock skew and clears the cookie on expiration rejection.
+//
+// Expiry does not end Roundcube's own web session, and its session_lifetime
+// does not need to match this setting. Once signed out without a usable
+// persistent cookie, sign in and tick "Keep me logged in" again.
+// Must be a positive integer in minutes . Invalid values (including 0 and -1)
+// fall back to 4320 (3 days) are logged.
+$config['plogin_expire_time_min'] = 3 * 24 * 60;
 
-// The name of the persistent login cookie.
-$rcmail_config['ifpl_cookie_name'] = '_pt';
+// Absolute maximum age of a persistent login, measured from the UUIDv7
+// client_id creation time. Renewals preserve this timestamp and cannot extend
+// the absolute lifetime. Must be between 1 and 36500 days; invalid values are
+// logged and fall back to 30 days.
+$config['plogin_max_lifetime_days'] = 30;
 
-// ----------------------------------
-// TOKEN BASED (MORE SECURE!) - OPTIONAL
-// Installation of database scripts required. (see "./sql/" folder)
-// ----------------------------------
+// Optional cookie name (default: "plogin"). The "__Host-" prefix is always
+// added, so the browser cookie is "__Host-<name>". Allowed: letters, digits,
+// ".", "_", "-"; must not start with "__". Invalid values are logged and the
+// default is used.
+//$config['plogin_cookie_name'] = 'plogin';
 
-// Turn on feature  to use tokens.
-$rcmail_config['ifpl_use_auth_tokens'] = false;
+// Secret used to derive the encryption key of the persistent login token (JWT).
+// At least 32 bytes, 32+ random bytes recommended, e.g. `openssl rand -base64 32`.
+// When empty, Roundcube's "des_key" is used. Changing it revokes all tokens.
+$config['plogin_secret'] = '';
 
-// The name of the database table for the AuthTokens.
-$rcmail_config['db_table_auth_tokens'] = 'auth_tokens';
+// Optional JSON Lines audit log. Use an absolute local path outside the web root.
+// Leave empty to disable auditing.
+$config['plogin_audit_log_file'] = '';
 
-// ----------------------------------
-// IP BASED RESTRICTION
-// Since 5.0
-// ----------------------------------
+// Cap the renewal threshold at one minute; shorter half-lifetimes still apply.
+// Also log successful remembered sign-ins, cookie renewals, and validated
+// mailbox page loads when plogin_audit_log_file is set.
+$config['plogin_debug_enable'] = false;
 
 // List of allowed IP masks
 // e.g.: '127.0.0.1/32', '10.10.0.0/24', '1.1.1.0/24'
-$rcmail_config['ifpl_netmask_whitelist'] = array();
-?>
+$config['plogin_netmask_whitelist'] = array();
