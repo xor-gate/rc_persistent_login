@@ -44,9 +44,14 @@ $config['plogin_secret'] = '';
 // Leave empty to disable auditing.
 $config['plogin_audit_log_file'] = '';
 
+// Optional audit webhook URL. Each event is sent as a JSON POST. HTTPS is
+// required; HTTP is allowed only when plogin_debug_enable is boolean true.
+// The webhook and local file can be enabled independently or together.
+$config['plogin_audit_log'] = '';
+
 // Cap the renewal threshold at one minute; shorter half-lifetimes still apply.
 // Also log successful remembered sign-ins, cookie renewals, and validated
-// mailbox page loads when plogin_audit_log_file is set.
+// mailbox page loads when an audit destination is configured.
 $config['plogin_debug_enable'] = false;
 
 // List of allowed IP masks

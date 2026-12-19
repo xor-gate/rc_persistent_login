@@ -137,7 +137,8 @@ the keys in Roundcube's main `config/config.inc.php`.
 | `plogin_cookie_name` | `'plogin'` | | Optional. The plugin always adds the `__Host-` prefix, so the browser cookie is `__Host-<name>` (`__Host-plogin` by default); a configured `__Host-` prefix is stripped first. The name must be nonempty, use only letters, digits, dots, underscores or hyphens and not start with `__`. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
 | `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
-| `plogin_debug_enable` | `false` | | Set to `true` to cap the renewal threshold at one minute and include `ev_session_used` and `ev_session_renewed` when `plogin_audit_log_file` is configured. |
+| `plogin_audit_log` | `''` | | Optional HTTPS webhook URL for JSON audit events; HTTP is allowed only in debug mode. |
+| `plogin_debug_enable` | `false` | | Set to `true` to cap the renewal threshold at one minute and include `ev_session_used` and `ev_session_renewed` when an audit destination is configured. |
 | `plogin_netmask_whitelist` | `array()` | | IPv4 CIDR list (e.g. `'10.0.0.0/8'`). When non-empty, the plugin is only active for clients in these ranges. |
 
 The persistent login cookie is always `Secure` and `HttpOnly`,
@@ -171,6 +172,17 @@ filesystem to enable auditing. Use a trusted, access-restricted directory
 outside the web root that PHP-FPM can write to. The log records usernames;
 never put passwords, cookies, or tokens in audit context. Audit write
 failures are reported to PHP's error log without changing login behavior.
+
+Optionally set `$config['plogin_audit_log']` to a webhook URL, independently
+of or alongside the local file. Each event is sent synchronously as a separate
+HTTP POST with a JSON body containing the same fields as a local record and
+`Content-Type: application/json`. Any 2xx response indicates success.
+Delivery uses a three-second stream timeout, does not follow redirects or retry, and
+failures are logged without interrupting login or the other destination.
+HTTPS with certificate and hostname verification is required; HTTP is allowed
+only when `plogin_debug_enable` is the boolean `true`. URL credentials and
+fragments are not supported. Use a trusted endpoint because events contain
+usernames and client identifiers; debug HTTP sends them unencrypted.
 
 | Event ID | Recorded when |
 |----------|---------------|
@@ -231,7 +243,7 @@ Replacing the cookie does not revoke copies of the old token.
 If `ev_session_used` is missing, verify that `plogin_debug_enable` is the PHP
 boolean `true`, not the string `'true'`. Reload the main mailbox page over
 HTTPS with a valid persistent cookie for the signed-in user. Check the PHP
-error log if `plogin_audit_log_file` is set but no record is written.
+error log if an audit destination is configured but no record is delivered.
 
 If the browser discards an expired cookie, there is no rejection to audit.
 If the browser still sends it and it fails the expiry check during remembered
@@ -330,11 +342,6 @@ measured, the comment shows current coverage and marks the comparison
 unavailable. Forked pull requests still get the workflow summary and
 artifacts, but no coverage comment.
 
-## Debugging
-
-FUTURE: When `$config['plogin_debug_enable'] = true;` then `http` protocol is allowed
-for `$config['plogin_audit_log'] = "";` Otherwise `https` is enfored for remote
-audit event logging.
 
 ## Releasing
 

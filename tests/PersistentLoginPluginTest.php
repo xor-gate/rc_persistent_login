@@ -11,6 +11,8 @@ class PersistentLoginPluginTest extends TestCase
 	const SECRET = 'plugin-secret-0123456789abcdefghijklmn';
 
 	private ?string $audit_file = null;
+	private $webhook_process = null;
+	private array $webhook_pipes = array();
 
 	protected function setUp(): void
 	{
@@ -43,9 +45,72 @@ class PersistentLoginPluginTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		if (is_resource($this->webhook_process)) {
+			$status = proc_get_status($this->webhook_process);
+			if ($status['running']) {
+				proc_terminate($this->webhook_process);
+			}
+			foreach ($this->webhook_pipes as $pipe) {
+				fclose($pipe);
+			}
+			proc_close($this->webhook_process);
+		}
 		if ($this->audit_file !== null && is_file($this->audit_file)) {
 			unlink($this->audit_file);
 		}
+	}
+
+	private function startWebhook(int $requests, int $status = 204): string
+	{
+		$script = <<<'PHP'
+			$server = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
+			if (!$server) {
+				fwrite(STDERR, $error);
+				exit(1);
+			}
+			echo stream_socket_get_name($server, false), "\n";
+			for ($i = 0; $i < (int) $argv[1]; ++$i) {
+				$client = stream_socket_accept($server, 10);
+				if (!$client) {
+					exit(2);
+				}
+				stream_set_timeout($client, 5);
+				$request = rtrim(fgets($client));
+				$headers = array();
+				while (($line = fgets($client)) !== false && rtrim($line) !== '') {
+					[$name, $value] = explode(':', $line, 2);
+					$headers[strtolower($name)] = trim($value);
+				}
+				$body = '';
+				while (strlen($body) < (int) ($headers['content-length'] ?? 0)) {
+					$chunk = fread($client, (int) $headers['content-length'] - strlen($body));
+					if ($chunk === false || $chunk === '') {
+						exit(3);
+					}
+					$body .= $chunk;
+				}
+				$location = (int) $argv[2] === 302
+					? 'Location: http://' . stream_socket_get_name($server, false) . "/redirected\r\n" : '';
+				fwrite($client, "HTTP/1.1 $argv[2] Test\r\n{$location}Content-Length: 0\r\nConnection: close\r\n\r\n");
+				fclose($client);
+				echo json_encode(array($request, $headers, $body), JSON_THROW_ON_ERROR), "\n";
+			}
+			fclose($server);
+			PHP;
+		$this->webhook_process = proc_open(array(PHP_BINARY, '-r', $script, (string) $requests, (string) $status),
+			array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $this->webhook_pipes);
+		$this->assertIsResource($this->webhook_process);
+		stream_set_timeout($this->webhook_pipes[1], 10);
+		$address = fgets($this->webhook_pipes[1]);
+		$this->assertNotFalse($address);
+		return 'http://' . trim($address) . '/audit?source=roundcube';
+	}
+
+	private function webhookRequest(): array
+	{
+		$line = fgets($this->webhook_pipes[1]);
+		$this->assertNotFalse($line);
+		return json_decode($line, true, flags: JSON_THROW_ON_ERROR);
 	}
 
 	private function enableAudit(): persistent_login_audit_logger
@@ -733,6 +798,154 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame($cookie['exp'], $new_entry->expires_at);
 		$this->assertSame($this->jwt()->decode($cookie['value'])['exp'], $new_entry->expires_at);
 		$this->assertNull($entries[0]->expires_at);
+	}
+
+	public function testWebhookAndFileReceiveTheSameEvents(): void
+	{
+		$logger = $this->enableAudit();
+		$config = rcmail::get_instance()->config;
+		$config->values['plogin_debug_enable'] = true;
+		$config->values['plogin_audit_log'] = $this->startWebhook(3);
+		$_POST['_plogin'] = '1';
+		$plugin = $this->plugin();
+		$plugin->authenticate($this->loginArgs());
+		$plugin->login_after(array());
+		$_COOKIE['__Host-plogin'] = $this->lastCookie()['value'];
+		$plugin->audit_mailbox_load(array('task' => 'mail', 'action' => ''));
+		$plugin->logout_after(array('user' => 'alice@example.org'));
+
+		$entries = array_reverse($logger->log_fetch_last_entries(3));
+		$this->assertSame(array(
+			persistent_login_audit_log_event_id::ev_session_created,
+			persistent_login_audit_log_event_id::ev_session_used,
+			persistent_login_audit_log_event_id::ev_session_destroy,
+		), array_column($entries, 'event_id'));
+		foreach ($entries as $entry) {
+			[$request, $headers, $body] = $this->webhookRequest();
+			$this->assertSame('POST /audit?source=roundcube HTTP/1.1', $request);
+			$this->assertSame('application/json', $headers['content-type']);
+			$this->assertSame($entry->jsonSerialize(), json_decode($body, true, flags: JSON_THROW_ON_ERROR));
+		}
+	}
+
+	public function testWebhookOnlyEnablesDebugMailboxAuditing(): void
+	{
+		$config = rcmail::get_instance()->config;
+		$config->values['plogin_debug_enable'] = true;
+		$config->values['plogin_audit_log'] = $this->startWebhook(1);
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken();
+		$plugin = $this->plugin();
+		$this->assertArrayHasKey('ready', $plugin->hooks);
+		($plugin->hooks['ready'])(array('task' => 'mail', 'action' => ''));
+		[, , $body] = $this->webhookRequest();
+		$entry = persistent_login_audit_log_entry::fromJson($body);
+		$this->assertSame(persistent_login_audit_log_event_id::ev_session_used, $entry->event_id);
+		$this->assertSame('alice@example.org', $entry->username);
+	}
+
+	public function testLocalLogFailureDoesNotPreventWebhookDelivery(): void
+	{
+		$config = rcmail::get_instance()->config;
+		$config->values['plogin_audit_log_file'] = sys_get_temp_dir();
+		$config->values['plogin_debug_enable'] = true;
+		$config->values['plogin_audit_log'] = $this->startWebhook(1);
+		$errors = tempnam(sys_get_temp_dir(), 'plogin-errors-');
+		$this->assertNotFalse($errors);
+		$previous = ini_set('error_log', $errors);
+		try {
+			$_POST['_plogin'] = '1';
+			$plugin = $this->plugin();
+			$plugin->authenticate($this->loginArgs());
+			$plugin->login_after(array());
+			[, , $body] = $this->webhookRequest();
+			$this->assertSame('ev_session_created', json_decode($body, true, flags: JSON_THROW_ON_ERROR)['event_id']);
+			$this->assertStringContainsString('unable to write persistent login audit event (ev_session_created)',
+				file_get_contents($errors));
+		}
+		finally {
+			ini_set('error_log', $previous);
+			unlink($errors);
+		}
+	}
+
+	#[DataProvider('failedWebhookStatuses')]
+	public function testWebhookFailureIsReportedWithoutPreventingLocalLogging(int $status): void
+	{
+		$logger = $this->enableAudit();
+		$config = rcmail::get_instance()->config;
+		$config->values['plogin_debug_enable'] = true;
+		$config->values['plogin_audit_log'] = $this->startWebhook($status === 302 ? 2 : 1, $status);
+		$errors = tempnam(sys_get_temp_dir(), 'plogin-errors-');
+		$this->assertNotFalse($errors);
+		$previous = ini_set('error_log', $errors);
+		try {
+			$_POST['_plogin'] = '1';
+			$plugin = $this->plugin();
+			$plugin->authenticate($this->loginArgs());
+			$plugin->login_after(array());
+			$this->assertCount(1, $logger->log_fetch_last_entries(1));
+			$this->assertNotEmpty(persistent_login_plugin_stub::$cookies);
+			$this->assertStringContainsString('unable to write persistent login audit event (ev_session_created) to webhook: Webhook returned HTTP ' . $status,
+				file_get_contents($errors));
+			$this->webhookRequest();
+			if ($status === 302) {
+				$read = array($this->webhook_pipes[1]);
+				$write = $except = null;
+				$this->assertSame(0, stream_select($read, $write, $except, 0, 200000));
+			}
+		}
+		finally {
+			ini_set('error_log', $previous);
+			unlink($errors);
+		}
+	}
+
+	public static function failedWebhookStatuses(): array
+	{
+		return array('redirect' => array(302), 'server error' => array(500));
+	}
+
+	#[DataProvider('invalidWebhookConfigurations')]
+	public function testInvalidWebhookConfigurationIsReported(mixed $url, mixed $debug): void
+	{
+		$config = rcmail::get_instance()->config;
+		$config->values['plogin_debug_enable'] = $debug;
+		$config->values['plogin_audit_log'] = $url;
+		$errors = tempnam(sys_get_temp_dir(), 'plogin-errors-');
+		$this->assertNotFalse($errors);
+		$previous = ini_set('error_log', $errors);
+		try {
+			$plugin = $this->plugin();
+			$this->assertArrayNotHasKey('ready', $plugin->hooks);
+			$this->assertStringContainsString('invalid "plogin_audit_log" webhook URL', file_get_contents($errors));
+		}
+		finally {
+			ini_set('error_log', $previous);
+			unlink($errors);
+		}
+	}
+
+	public static function invalidWebhookConfigurations(): array
+	{
+		return array(
+			'http without debug' => array('http://example.org/audit', false),
+			'http with non-boolean debug' => array('http://example.org/audit', 'true'),
+			'unsupported protocol' => array('file:///tmp/audit', true),
+			'malformed URL' => array('https://', true),
+			'embedded credentials' => array('https://user:pass@example.org/audit', true),
+			'fragment' => array('https://example.org/audit#fragment', true),
+			'not a string' => array(array(), true),
+		);
+	}
+
+	public function testHttpsWebhookConfigurationIsAcceptedWithoutDebug(): void
+	{
+		$config = rcmail::get_instance()->config;
+		$config->values['plogin_audit_log'] = 'https://example.org/audit';
+		$plugin = $this->plugin();
+		$this->assertArrayNotHasKey('ready', $plugin->hooks);
+		$property = new ReflectionProperty(rc_persistent_login::class, 'audit_webhook');
+		$this->assertInstanceOf(persistent_login_audit_webhook::class, $property->getValue($plugin));
 	}
 
 	private function validMailboxToken(array $claims = array(), bool $with_client_id = true): string

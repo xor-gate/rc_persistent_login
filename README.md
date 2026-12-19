@@ -22,7 +22,7 @@ This PHP software provides a secure, simple and database-less "Keep me logged in
 - Secure client IP-based roaming support (previous and current IP is remembered)
 - Anonymous client ID using UUIDv7 algorithm
 - Secured cookie using JSON Web Token (JWT) using AES256-GCM encryption
-- Simple audit event logging for enhanced security (Events JSON encoded written to local text file)
+- Audit event logging to a local JSON Lines file and/or a JSON webhook
 - Persistent login session is locked/secured on the following:
   - Server-side encryption of the session information using a single secret (contains the needed IMAP username & password)
   - Current IP-address & previous IP-address is used to refresh the JWT cookie when switching networks (e.g. WiFi -> Cellular)
@@ -65,8 +65,9 @@ Plugin configuration options:
 |----------------------------|-------------|-----------------------------------------------------------------|
 | `plogin_secret`            | (required)  | Server side 32-char (minimal) security secret (for encryption)  |
 | `plogin_expire_min`        | `4320` (3d) | Persistent login (cookie) expire time in minutes (cookie & JWT) |
-| `plogin_audit_log`         | ""          | filepath, webhook over HTTP(S) URL (via `encoding/json`)        |
-| `plogin_debug_enable`      | `false`     | Debug (audit) logging (via `plogin_audit_log` config, or PHP)   | 
+| `plogin_audit_log_file`    | `''`        | Optional local JSON Lines audit log                              |
+| `plogin_audit_log`         | `''`        | Optional HTTPS JSON webhook URL (HTTP allowed only in debug)    |
+| `plogin_debug_enable`      | `false`     | Enable debug audit events and shorter renewal threshold         |
 | `plogin_max_lifetime_days` | `30`        | Absolute persistent maximum login age (from UUIDv7 client ID creation time) |
 
 ## Upgrading from `github.com/mfreiholz/persistent_login`
