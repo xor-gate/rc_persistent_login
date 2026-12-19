@@ -1,14 +1,12 @@
 # Roundcube Webmail Secure Persistent Login Plugin (`xor-gate/rc_persistent_login`)
 
-Provides a secure and database-less "Keep me logged in" aka "Remember Me" functionality for
-selfhost [Roundcube Webmail][roundcube] instances.
-
-![Login with Larry Skin](docs/login_elastic.png)
+This PHP software provides a secure, simple and database-less "Keep me logged in" aka "Remember Me" functionality for
+[Roundcube Webmail][roundcube].
 
 > [!TIP]
 > This project is a hard-fork of the unmaintained [github.com/mfreiholz/persistent_login](https://github.com/mfreiholz/persistent_login)
 > it has the database requirement stripped. And the security mechanism is improved to use JWT
-> (JSON Web Tokens) mechanism and adds support for IP-based roaming (WiFi,Ethernet,Cellular) seamsless switching.
+> (JSON Web Tokens) mechanism and adds support for IP-based client roaming between networks.
 >
 > Serious security problems are present in mfreiholz/persistent login. And are documented and
 > fixed, see [SECURITY_AUTDIT.md](./SECURITY_AUDIT.md)
@@ -16,17 +14,19 @@ selfhost [Roundcube Webmail][roundcube] instances.
 > The plugin is mostly dependency free, for requirements in the PHP [`composer.json`](./composer.json) file. This makes future security problems easier to audit, and supply chain
 > attacks are less likely.
 
+![Login with Larry Skin](docs/login_elastic.png)
+
 ## Features
 
-- Database-less as all state is stored securely in an encrypted browser cookie for the web client
-- Secure client IP-based roaming support (stored previous and current IP)
+- Database-less, because all state is stored securely in an encrypted browser cookie for the HTTP client
+- Secure client IP-based roaming support (previous and current IP is remembered)
 - Anonymous client ID using UUIDv7 algorithm
 - Secured cookie using JSON Web Token (JWT) using AES256-GCM encryption
 - Simple audit event logging for enhanced security (Events JSON encoded written to local text file)
 - Persistent login session is locked/secured on the following:
-  - Server-side encryption of the session information using a single secret (IMAP username & password)
-  - Current IP-address, previous IP-address is used to refresh the JWT cookie
-  - HTTP user agent SHA256 hash (saves a few hundred bytes in the cookie)
+  - Server-side encryption of the session information using a single secret (contains the needed IMAP username & password)
+  - Current IP-address & previous IP-address is used to refresh the JWT cookie when switching networks (e.g. WiFi -> Cellular)
+  - HTTP user agent hashed with SHA256 (also saves a few hundred bytes in the cookie)
 
 ## Installation
 
@@ -64,10 +64,10 @@ Plugin configuration options:
 | Option                     | Default     | Description                                                     |
 |----------------------------|-------------|-----------------------------------------------------------------|
 | `plogin_secret`            | (required)  | Server side 32-char (minimal) security secret (for encryption)  |
-| `plogin_debug_enable`      | `false`     | Debug (audit) logging (via `plogin_audit_log` config, or PHP)   | 
 | `plogin_expire_min`        | `4320` (3d) | Persistent login (cookie) expire time in minutes (cookie & JWT) |
-| `plogin_max_lifetime_days` | `30`        | Absolute maximum age from UUIDv7 client ID creation time        |
 | `plogin_audit_log`         | ""          | filepath, webhook over HTTP(S) URL (via `encoding/json`)        |
+| `plogin_debug_enable`      | `false`     | Debug (audit) logging (via `plogin_audit_log` config, or PHP)   | 
+| `plogin_max_lifetime_days` | `30`        | Absolute persistent maximum login age (from UUIDv7 client ID creation time) |
 
 ## Upgrading from `github.com/mfreiholz/persistent_login`
 
@@ -92,7 +92,7 @@ See [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for the (AI assisted) security review
   - <https://auth0.com/resources/ebooks/jwt-handbook>
 - IP addresses (roaming)
 - OWASP
-- Browser user agent (hashing)
+- Browser user agent
 - SHA256
 
 # License

@@ -13,6 +13,7 @@
 - Audit log JSON webhook (e.g to have another plugin to send email on rejected/expired)
 - plogin_secret config: required, give plugin PHP error if not present
 - conf options optional: debug_enable
-- FUTURE: When `$config['plogin_debug_enable'] = true;` then `http` protocol is allowed
+- When `$config['plogin_debug_enable'] = true;` then `http` protocol is allowed
 for `$config['plogin_audit_log'] = "";` Otherwise `https` is enfored for remote
 audit event logging.
+- Disable preferences pane decryption session cookie information wheb debug_enable = false;
