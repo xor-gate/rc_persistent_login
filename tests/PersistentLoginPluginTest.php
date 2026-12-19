@@ -426,6 +426,47 @@ class PersistentLoginPluginTest extends TestCase
 		}
 	}
 
+	public function testAbsoluteLifetimeRejectsAndAuditsAnOldClientId(): void
+	{
+		$logger = $this->enableAudit();
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken(array(
+			'client_id' => (new UUIDv7())->create(
+				new DateTimeImmutable('@' . (time() - 31 * 86400))
+			)->toString(),
+		));
+
+		$plugin = $this->plugin();
+		$this->assertSame($this->loginArgs(), $plugin->authenticate($this->loginArgs()));
+		$this->assertCookieRemoved();
+		$this->assertSame(array(
+			persistent_login_audit_log_event_id::ev_session_rejected,
+			persistent_login_audit_log_event_id::ev_session_expired,
+		), array_column($logger->log_fetch_last_entries(10), 'event_id'));
+	}
+
+	public function testAbsoluteLifetimeCanBeConfigured(): void
+	{
+		rcmail::get_instance()->config->values['plogin_max_lifetime_days'] = 45;
+		$client_id = (new UUIDv7())->create(
+			new DateTimeImmutable('@' . (time() - 44 * 86400))
+		);
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken(array(
+			'client_id' => $client_id->toString(),
+		));
+
+		$plugin = $this->plugin();
+		$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+		rcmail::get_instance()->user->data['username'] = 'alice@example.org';
+		$plugin->set_persistent_cookie();
+		$expires = $this->lastCookie()['exp'];
+		$this->assertLessThanOrEqual(
+			$client_id->time()->modify('+45 days')->getTimestamp(),
+			$expires
+		);
+		$this->assertLessThan(time() + 3 * 86400, $expires);
+	}
+
 	public function testLegacyRememberMeFieldIsIgnored()
 	{
 		$plugin = $this->plugin();
@@ -460,6 +501,7 @@ class PersistentLoginPluginTest extends TestCase
 			'host' => 'ssl://imap.example.org:993',
 			'pwd' => rcmail::get_instance()->encrypt('p@ss|word'),
 			'exp' => time() + 3600,
+			'client_id' => (new UUIDv7())->create()->toString(),
 		) + $this->roamingClaims());
 
 		$args = $this->plugin()->authenticate(array('host' => 'other'));
@@ -532,6 +574,7 @@ class PersistentLoginPluginTest extends TestCase
 			'host' => 'imap.example.org',
 			'pwd' => $_SESSION['password'],
 			'exp' => time() + 3600,
+			'client_id' => (new UUIDv7())->create()->toString(),
 		) + $this->roamingClaims());
 		$_SERVER['REMOTE_ADDR'] = $ip;
 		$_SERVER['HTTP_USER_AGENT'] = 'Browser/2';
@@ -600,6 +643,7 @@ class PersistentLoginPluginTest extends TestCase
 			'host' => 'imap.example.org',
 			'pwd' => $_SESSION['password'],
 			'exp' => time() + 3600,
+			'client_id' => (new UUIDv7())->create()->toString(),
 		) + $this->roamingClaims());
 		$plugin = $this->plugin();
 		$auth = $plugin->authenticate($this->loginArgs());
@@ -691,12 +735,16 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertNull($entries[0]->expires_at);
 	}
 
-	private function validMailboxToken(array $claims = array()): string
+	private function validMailboxToken(array $claims = array(), bool $with_client_id = true): string
 	{
-		return $this->jwt()->encode($claims + array(
+		$default_claims = array(
 			'sub' => 'alice@example.org', 'host' => 'imap.example.org',
 			'pwd' => $_SESSION['password'], 'exp' => time() + 3600,
-		) + $this->roamingClaims());
+		);
+		if ($with_client_id) {
+			$default_claims['client_id'] = (new UUIDv7())->create()->toString();
+		}
+		return $this->jwt()->encode($claims + $default_claims + $this->roamingClaims());
 	}
 
 	public function testAuditsMailboxReloadWithValidCookieOnlyWhenDebugEnabled(): void
@@ -799,36 +847,27 @@ class PersistentLoginPluginTest extends TestCase
 	}
 
 	#[DataProvider('tokensWithoutUsableClientId')]
-	public function testExistingCookieWithoutUsableClientIdGetsAnIdOnlyOnReissue(array $claims): void
+	public function testExistingCookieWithoutUsableClientIdIsRejected(array $claims, bool $with_client_id): void
 	{
 		$logger = $this->enableAudit();
 		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
-		$_COOKIE['__Host-plogin'] = $this->validMailboxToken($claims);
-		$mail = array('task' => 'mail', 'action' => '');
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken($claims, $with_client_id);
 		$plugin = $this->plugin();
-		$plugin->audit_mailbox_load($mail);
-		$this->assertNull($logger->log_fetch_last_entries(1)[0]->client_id);
-		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
-
-		$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
+		$this->assertSame($this->loginArgs(), $plugin->authenticate($this->loginArgs()));
+		$this->assertCookieRemoved();
 		$plugin->login_after(array());
-		$_COOKIE['__Host-plogin'] = $this->lastCookie()['value'];
-		$this->plugin()->audit_mailbox_load($mail);
-		$this->assertMatchesRegularExpression(self::UUID_V7_PATTERN, $logger->log_fetch_last_entries(1)[0]->client_id);
-
-		$this->plugin()->logout_after(array('user' => 'other@example.org'));
-		$logout = $logger->log_fetch_last_entries(1)[0];
-		$this->assertSame(persistent_login_audit_log_event_id::ev_session_destroy, $logout->event_id);
-		$this->assertNull($logout->client_id);
+		$this->assertCount(1, persistent_login_plugin_stub::$cookies);
+		$this->assertSame(array(persistent_login_audit_log_event_id::ev_session_error),
+			array_column($logger->log_fetch_last_entries(10), 'event_id'));
 	}
 
 	public static function tokensWithoutUsableClientId(): array
 	{
 		return array(
-			'legacy' => array(array()),
-			'legacy audit salt' => array(array('audit_salt' => str_repeat('a', 64))),
-			'malformed' => array(array('client_id' => str_repeat('A', 32))),
-			'version 4' => array(array('client_id' => '017f22e2-79b0-4cc3-98c4-dc0c0c07398f')),
+			'legacy' => array(array(), false),
+			'legacy audit salt' => array(array('audit_salt' => str_repeat('a', 64)), false),
+			'malformed' => array(array('client_id' => str_repeat('A', 32)), true),
+			'version 4' => array(array('client_id' => '017f22e2-79b0-4cc3-98c4-dc0c0c07398f'), true),
 		);
 	}
 
@@ -897,6 +936,7 @@ class PersistentLoginPluginTest extends TestCase
 		$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => time() - 120)->encode(array(
 			'sub' => 'alice@example.org', 'host' => 'imap.example.org',
 			'pwd' => $_SESSION['password'], 'exp' => time() - 1,
+			'client_id' => (new UUIDv7())->create()->toString(),
 		) + $this->roamingClaims());
 		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
 		$mail = array('task' => 'mail', 'action' => '');
@@ -937,7 +977,7 @@ class PersistentLoginPluginTest extends TestCase
 		$logger = $this->enableAudit();
 		$claims = array(
 			'sub' => 'verified@example.org', 'host' => 'imap.example.org',
-			'pwd' => $_SESSION['password'],
+			'pwd' => $_SESSION['password'], 'client_id' => (new UUIDv7())->create()->toString(),
 		) + $this->roamingClaims();
 		$wrong_scope = new persistent_login_jwt(self::SECRET, 'not-the-plugin', rc_persistent_login::JWT_AUDIENCE);
 		$tokens = array(
@@ -1062,6 +1102,7 @@ class PersistentLoginPluginTest extends TestCase
 		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
 			'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org:993',
 			'pwd' => $_SESSION['password'], 'exp' => time() + 3600,
+			'client_id' => (new UUIDv7())->create()->toString(),
 		) + $this->roamingClaims());
 		$plugin = $this->plugin();
 		$rcmail = rcmail::get_instance();

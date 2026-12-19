@@ -7,7 +7,12 @@ require_once __DIR__ . '/../lib/persistent_login_session.php';
 
 class PersistentLoginSessionTest extends TestCase
 {
-	private int $now = 1700000000;
+	private int $now;
+
+	protected function setUp(): void
+	{
+		$this->now = time();
+	}
 
 	private function jwt(): persistent_login_jwt
 	{
@@ -24,6 +29,7 @@ class PersistentLoginSessionTest extends TestCase
 		$token = $jwt->encode(array(
 			'sub' => 'alice@example.org', 'host' => 'imap.example.org', 'pwd' => 'enc:password',
 			'exp' => $this->now + 60,
+			'client_id' => (new UUIDv7())->create(new DateTimeImmutable('@' . $this->now))->toString(),
 		) + $roaming);
 
 		$remembered = $session->resume($token, '2001:db8::10', 'Browser/1');
@@ -35,22 +41,24 @@ class PersistentLoginSessionTest extends TestCase
 
 		$expires = $this->now + 120;
 		$renewed = $session->issue($remembered['user'], $remembered['host'], $remembered['encrypted_password'],
-			$expires, '2001:db8::10', 'Browser/1', $remembered['roaming']);
+			$expires, '2001:db8::10', 'Browser/1', $remembered['roaming'], $remembered['client_id']);
 		$claims = $jwt->decode($renewed);
 		$this->assertSame($expires, $claims['exp']);
+		$this->assertSame($remembered['client_id']->toString(), $claims['client_id']);
 		$this->assertSame('192.0.2.10', $claims['roam_ipprevious']);
 		$this->assertSame('2001:db8::10', $claims['roam_ipcurrent']);
 		$this->assertNotSame($roaming['roam_rtok'], $claims['roam_rtok']);
 		$remembered['rotated'] = false;
 		$remembered['expires'] = $expires;
-		$this->assertSame($remembered, $session->resume($renewed, '2001:db8::10', 'Browser/1'));
+		$this->assertEquals($remembered, $session->resume($renewed, '2001:db8::10', 'Browser/1'));
 	}
 
 	public function testFreshCookieExpiresBeforeRoamingValidation(): void
 	{
 		$session = new persistent_login_session($this->jwt());
 		$token = $session->issue('alice', 'imap.example.org', 'enc:password',
-			$this->now + 60, '192.0.2.10', 'Browser/1');
+			$this->now + 60, '192.0.2.10', 'Browser/1',
+			client_id: (new UUIDv7())->create(new DateTimeImmutable('@' . $this->now)));
 		$this->assertNull($session->resume($token, '192.0.2.10', 'Browser/1')['roaming']['roam_ipprevious']);
 
 		$this->now += 60;
@@ -63,9 +71,51 @@ class PersistentLoginSessionTest extends TestCase
 	public function testRejectsInvalidCredentialClaims(array $claims): void
 	{
 		$jwt = $this->jwt();
-		$token = $jwt->encode(array('sub' => 'alice', 'exp' => $this->now + 60) + $claims);
+		$token = $jwt->encode(array(
+			'sub' => 'alice', 'exp' => $this->now + 60,
+			'client_id' => (new UUIDv7())->create(new DateTimeImmutable('@' . $this->now))->toString(),
+		) + $claims);
 		$this->expectException(persistent_login_jwt_exception::class);
 		(new persistent_login_session($jwt))->resume($token, '192.0.2.10', 'Browser/1');
+	}
+
+	public function testRejectsCookieWithoutValidClientId(): void
+	{
+		$jwt = $this->jwt();
+		$token = $jwt->encode(array(
+			'sub' => 'alice', 'host' => 'imap.example.org', 'pwd' => 'enc:password',
+			'exp' => $this->now + 60, 'client_id' => 'invalid',
+		) + persistent_login_roaming::initialize('192.0.2.10', 'Browser/1'));
+		$this->expectException(persistent_login_jwt_subject_exception::class);
+		(new persistent_login_session($jwt))->resume($token, '192.0.2.10', 'Browser/1');
+	}
+
+	public function testRejectsClientIdTimestampInTheFuture(): void
+	{
+		$jwt = $this->jwt();
+		$token = $jwt->encode(array(
+			'sub' => 'alice', 'host' => 'imap.example.org', 'pwd' => 'enc:password',
+			'exp' => $this->now + 60,
+			'client_id' => (new UUIDv7())->create(new DateTimeImmutable('@' . ($this->now + 60)))->toString(),
+		) + persistent_login_roaming::initialize('192.0.2.10', 'Browser/1'));
+		$this->expectException(persistent_login_jwt_subject_exception::class);
+		$this->expectExceptionMessage('client ID timestamp is in the future');
+		(new persistent_login_session($jwt))->resume($token, '192.0.2.10', 'Browser/1');
+	}
+
+	public function testRejectsCookiePastAbsoluteLifetime(): void
+	{
+		$max_lifetime_days = 1;
+		$created_at = new DateTimeImmutable('@' . ($this->now - $max_lifetime_days * 86400 - 1));
+		$jwt = $this->jwt();
+		$token = $jwt->encode(array(
+			'sub' => 'alice', 'host' => 'imap.example.org', 'pwd' => 'enc:password',
+			'exp' => $this->now + 60,
+			'client_id' => (new UUIDv7())->create($created_at)->toString(),
+		) + persistent_login_roaming::initialize('192.0.2.10', 'Browser/1'));
+		$this->expectException(persistent_login_jwt_expired_exception::class);
+		$this->expectExceptionMessage('absolute token lifetime exceeded');
+		(new persistent_login_session($jwt, $max_lifetime_days))->resume($token, '192.0.2.10', 'Browser/1');
 	}
 
 	public static function invalidCredentialClaims(): array

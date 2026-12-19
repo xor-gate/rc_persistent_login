@@ -32,9 +32,12 @@ class rc_persistent_login extends rcube_plugin
 
 	// default expire time of cookie/token (in minutes; 3 days).
 	const DEFAULT_EXPIRE_TIME_MIN = 4320;
+	const DEFAULT_MAX_LIFETIME_DAYS = persistent_login_session::DEFAULT_MAX_LIFETIME_DAYS;
+	const MAX_LIFETIME_DAYS = persistent_login_session::MAX_LIFETIME_DAYS;
 
 	// expire time of cookie/token (in minutes).
 	private $expire_time_min;
+	private int $max_lifetime_days;
 
 	private persistent_login_session $session;
 	private ?persistent_login_audit_logger $audit_logger = null;
@@ -94,6 +97,17 @@ class rc_persistent_login extends rcube_plugin
 			error_log('rc_persistent_login: invalid "plogin_expire_time_min", using default of ' . self::DEFAULT_EXPIRE_TIME_MIN . ' minutes');
 			$this->expire_time_min = self::DEFAULT_EXPIRE_TIME_MIN;
 		}
+		$max_lifetime_days = filter_var(
+			$rcmail->config->get('plogin_max_lifetime_days', self::DEFAULT_MAX_LIFETIME_DAYS),
+			FILTER_VALIDATE_INT,
+			array('options' => array('min_range' => 1, 'max_range' => self::MAX_LIFETIME_DAYS))
+		);
+		if ($max_lifetime_days === false) {
+			error_log('rc_persistent_login: invalid "plogin_max_lifetime_days", using default of '
+				. self::DEFAULT_MAX_LIFETIME_DAYS . ' days');
+			$max_lifetime_days = self::DEFAULT_MAX_LIFETIME_DAYS;
+		}
+		$this->max_lifetime_days = $max_lifetime_days;
 		$cookie_name = $rcmail->config->get('plogin_cookie_name', self::COOKIE_DEFAULT_NAME);
 		// Accept legacy full names such as "__Host-plogin"; the prefix is always added below.
 		if (is_string($cookie_name) && stripos($cookie_name, self::COOKIE_PREFIX) === 0) {
@@ -114,7 +128,7 @@ class rc_persistent_login extends rcube_plugin
 		}
 		try {
 			$this->session = new persistent_login_session(
-				new persistent_login_jwt($secret, self::JWT_ISSUER, self::JWT_AUDIENCE));
+				new persistent_login_jwt($secret, self::JWT_ISSUER, self::JWT_AUDIENCE), $this->max_lifetime_days);
 		}
 		catch (persistent_login_jwt_exception $e) {
 			// abort plugin initialization
@@ -623,6 +637,7 @@ class rc_persistent_login extends rcube_plugin
 	): ?UUIDv7 {
 		try {
 			$issued_id = $client_id ?? (new UUIDv7())->create();
+			$expires = min($expires, $this->session->absolute_expiration($issued_id)->getTimestamp());
 			// the password is kept in Roundcube's session encryption format.
 			$token = $this->session->issue(
 				$username, $host, $encrypted_password,

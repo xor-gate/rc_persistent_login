@@ -73,6 +73,21 @@ When `plogin_debug_enable` is `true`, renewal eligibility starts after one
 minute or half the token's lifetime, whichever comes first. Debug mode does
 not shorten the lifetime or change how often the browser sends requests.
 
+`plogin_max_lifetime_days` sets an absolute maximum age (30 days by default),
+independent of the sliding expiry. The UUIDv7 `client_id` is created when the
+persistent login is first issued; its embedded creation timestamp is the
+authentication-time baseline. Remembered sign-ins, scheduled renewals, and IP
+changes preserve that ID. A new token's expiry is capped at the earlier of its
+sliding expiry and the absolute deadline, and every token use checks the
+absolute deadline. The absolute limit is strict and does not use JWT's 60-second
+clock-skew leeway.
+
+Tokens without a valid UUIDv7 `client_id`, including older tokens that lack
+one, cannot establish a trustworthy baseline and are rejected. The user must
+sign in manually and opt in again to issue a new persistent login. Once the
+absolute deadline is reached, remembered sign-in clears the cookie; background
+requests do not renew it.
+
 **At expiry, the browser normally discards the cookie and stops sending it.**
 Roundcube's current web session is unaffected. If that session later expires
 too, the user must sign in manually and select "Keep me logged in" again to
@@ -118,6 +133,7 @@ the keys in Roundcube's main `config/config.inc.php`.
 |-----|---------|------|-------------|
 | `session_lifetime` | 10 | minutes | Roundcube's own web session lifetime. It does not need to match `plogin_expire_time_min`. |
 | `plogin_expire_time_min` | `4320` (3 days) | minutes | Sliding lifetime of the persistent login cookie and token, separate from Roundcube's `session_lifetime`. Must be a positive integer; invalid values fall back to the default and an error is logged. |
+| `plogin_max_lifetime_days` | `30` | days | Absolute maximum age from the UUIDv7 `client_id` timestamp. Must be between 1 and 36500; invalid values fall back to the default and an error is logged. |
 | `plogin_cookie_name` | `'plogin'` | | Optional. The plugin always adds the `__Host-` prefix, so the browser cookie is `__Host-<name>` (`__Host-plogin` by default); a configured `__Host-` prefix is stripped first. The name must be nonempty, use only letters, digits, dots, underscores or hyphens and not start with `__`. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
 | `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
@@ -184,11 +200,12 @@ The ID stays the same through remembered sign-ins, renewals, and IP changes.
 Separate browser sessions get different IDs, even with the same username and
 User-Agent. Logging out, clearing the cookie, or letting it expire means the
 next opt-in gets a new ID. An older valid copy of the cookie still carries the
-same ID. Tokens without a valid UUIDv7 `client_id` (including tokens issued by
-earlier versions) get a new ID on their next successful reissue; events
-without a verified identifier simply omit the field. This is a pseudonymous
-cookie identifier, not a physical device ID or anonymous data. The UUIDv7
-timestamp reveals when the ID was created, to the millisecond.
+same ID and cannot extend the absolute lifetime. Tokens without a valid UUIDv7
+`client_id` (including tokens issued by earlier versions) are rejected and
+require manual sign-in and opt-in; events without a verified identifier simply
+omit the field. This is a pseudonymous cookie identifier, not a physical device
+ID or anonymous data. The UUIDv7 timestamp reveals when the ID was created, to
+the millisecond, and is used as the absolute-lifetime baseline.
 
 To find your current browser's ID, open **Settings → Preferences →
 Persistent Login**. This read-only section shows the same `client_id` as the
@@ -196,8 +213,8 @@ audit log, and **Client created** shows when it was created (from the UUIDv7
 timestamp, with day and month names in the user's Roundcube language via
 PHP's `intl` extension; English when `intl` is unavailable), even when audit
 logging and debug mode are off. It requires a valid, unexpired remembered
-cookie for the signed-in account and IMAP server. If there is no usable ID (for example, an older cookie that has not
-been reissued), the section says it is unavailable. Viewing the section
+cookie for the signed-in account and IMAP server. If there is no usable ID, the
+section says it is unavailable. Viewing the section
 does not renew the cookie or write an audit event.
 
 When a validated token is used from a different IP address, an additional
@@ -312,6 +329,12 @@ If the base commit has no `make coverage` target or otherwise cannot be
 measured, the comment shows current coverage and marks the comparison
 unavailable. Forked pull requests still get the workflow summary and
 artifacts, but no coverage comment.
+
+## Debugging
+
+FUTURE: When `$config['plogin_debug_enable'] = true;` then `http` protocol is allowed
+for `$config['plogin_audit_log'] = "";` Otherwise `https` is enfored for remote
+audit event logging.
 
 ## Releasing
 

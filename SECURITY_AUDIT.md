@@ -7,7 +7,7 @@ Information of the preformed security audit:
 | Scope | `rc_persistent_login.php` (formerly `persistent_login.php`), `rc_persistent_login.js`, `config.inc.php.dist`, `composer.json`, `sql/` (removed) |
 | Baseline | Upstream `mfreiholz/persistent_login` v5.2.0 (commit `bde7b68`) |
 | Audited against | [OWASP JWT Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html), [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) |
-| Date | 2026-12-13 |
+| Date | 2026-12-19 |
 
 Status legend: **Fixed** = resolved by this change, **Open** = still present, **Accepted** = inherent to the design, documented.
 
@@ -23,7 +23,7 @@ unchanged.
 | PL-02 | High | Database "auth token" mode: predictable tokens, credentials stored in DB | Fixed (removed) |
 | PL-03 | High | Password-equivalent credential stored client-side | Accepted |
 | PL-04 | Medium | IP whitelist bypass via spoofed `X-Forwarded-For` | Open |
-| PL-05 | Medium | No absolute lifetime: sliding expiry allows indefinite login | Open |
+| PL-05 | Medium | No absolute lifetime: sliding expiry allows indefinite login | Fixed |
 | PL-06 | Medium | No server-side revocation of individual tokens | Accepted |
 | PL-07 | Medium | Stale cookie is not removed after a failed IMAP login | Fixed |
 | PL-08 | Low | Cookie not bound to host (`__Host-` prefix), cookie tossing / login CSRF | Fixed |
@@ -114,17 +114,20 @@ can also be a comma-separated list, which the code doesn't handle.
 **Recommendation:** use `rcube_utils::remote_addr()`, which honours Roundcube's
 `proxy_whitelist`, or use `REMOTE_ADDR` only.
 
-## PL-05: No absolute lifetime (Medium, Open)
+## PL-05: No absolute lifetime (Medium, Fixed)
 
-`login_after()` (rc_persistent_login.php:170) issues a fresh token with a new
-`exp` on every cookie-based login. A token that's used at least once every
-`plogin_expire_time_min` minutes never expires, which goes against the OWASP
-recommendation of an absolute timeout. A stolen token can be kept alive
-indefinitely in the same way.
+The sliding `exp` alone allowed a persistent login to be renewed indefinitely.
+The UUIDv7 `client_id`, generated when a persistent login is first issued,
+provides a stable authentication-time boundary: its embedded timestamp is
+preserved through remembered sign-ins, renewals, and IP changes.
 
-**Recommendation:** carry the original authentication time in a claim (for
-example `auth_time`), copy it on refresh, and reject tokens older than a
-configured maximum such as 30 days.
+**Fix:** every token use requires a valid UUIDv7 `client_id` and rejects a
+client ID whose creation time is in the future or at least
+`plogin_max_lifetime_days` old. The default absolute lifetime is 30 days. New
+and renewed token expiries are capped at the earlier of the sliding expiry and
+the absolute deadline. Missing or invalid IDs are rejected rather than being
+replaced during refresh, so older cookies without a UUIDv7 timestamp require a
+manual sign-in and opt-in again. No additional `auth_time` claim is needed.
 
 ## PL-06: No server-side revocation (Medium, Accepted)
 
@@ -156,7 +159,7 @@ This does not supersede findings outside the roaming flow.
 | Client address trust | Roaming validates and normalizes both IPv4 and IPv6 and reads only `REMOTE_ADDR`. A proxy must set it using trusted client-address handling. This does not address the separate whitelist behavior in PL-04 or PL-12. |
 | Token generation and disclosure | Each rotation generates 32 random bytes with PHP's `random_bytes`. Current and previous IPs, the User-Agent hash, and the refresh token are stored inside the authenticated encrypted cookie. Roaming rejection logs report only the reason, not those values or the login credentials. |
 | Browser binding and replay (Accepted) | The User-Agent is not a secret or proof of possession. The previous IP is informational and does not restrict which new IPs are accepted. The server stores no latest refresh token, so a valid copy with a matching User-Agent can still be used after rotation or logout; PL-03 and PL-06 still apply. |
-| Lifetime (Open; PL-05) | Successful remembered logins still renew expiry even on the same IP. Roaming adds no absolute lifetime, so expiry limits the unused life of a particular cookie, not the lifetime of a chain of renewed cookies. |
+| Lifetime (Fixed; PL-05) | The UUIDv7 `client_id` timestamp is preserved across remembered sign-ins, renewal and roaming. `plogin_max_lifetime_days` caps both token use and renewed expiry; missing or invalid UUIDv7 IDs are rejected. |
 
 Mitigations remain HTTPS, a dedicated random encryption secret, and a short
 persistent-cookie lifetime. Single-use rotation or individual revocation would

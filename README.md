@@ -61,12 +61,13 @@ a trusted reverse proxy.
 
 Plugin configuration options:
 
-| Option                | Default    | Description                                                    |
-|-----------------------|------------|----------------------------------------------------------------|
-| `plogin_secret`       | (required) | Server side 32-char (minimal) security secret (for encryption) |
-| `plogin_debug_enable` | `false`    | Debug (audit) logging (via `plogin_audit_log` config, or PHP)  | 
-| `plogin_expire_min`   | 4320 (3d)  | Persistent login expire time in minutes (cookie & JWT)         |
-| `plogin_audit_log`    | ""         | filepath, webhook HTTPS URL                                    |
+| Option                     | Default     | Description                                                     |
+|----------------------------|-------------|-----------------------------------------------------------------|
+| `plogin_secret`            | (required)  | Server side 32-char (minimal) security secret (for encryption)  |
+| `plogin_debug_enable`      | `false`     | Debug (audit) logging (via `plogin_audit_log` config, or PHP)   | 
+| `plogin_expire_min`        | `4320` (3d) | Persistent login (cookie) expire time in minutes (cookie & JWT) |
+| `plogin_max_lifetime_days` | `30`        | Absolute maximum age from UUIDv7 client ID creation time        |
+| `plogin_audit_log`         | ""          | filepath, webhook over HTTP(S) URL (via `encoding/json`)        |
 
 ## Upgrading from `github.com/mfreiholz/persistent_login`
 

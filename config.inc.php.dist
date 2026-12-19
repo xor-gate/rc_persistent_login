@@ -23,6 +23,12 @@
 // fall back to 4320 (3 days) are logged.
 $config['plogin_expire_time_min'] = 3 * 24 * 60;
 
+// Absolute maximum age of a persistent login, measured from the UUIDv7
+// client_id creation time. Renewals preserve this timestamp and cannot extend
+// the absolute lifetime. Must be between 1 and 36500 days; invalid values are
+// logged and fall back to 30 days.
+$config['plogin_max_lifetime_days'] = 30;
+
 // Optional cookie name (default: "plogin"). The "__Host-" prefix is always
 // added, so the browser cookie is "__Host-<name>". Allowed: letters, digits,
 // ".", "_", "-"; must not start with "__". Invalid values are logged and the
