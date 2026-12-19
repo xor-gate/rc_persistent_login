@@ -1,6 +1,6 @@
 # LICENSE for `github.com/xor-gate/rc_persistent_login`
 
-Roundcube webmail secure stateless persistent login
+Roundcube webmail secure and database-stateless persistent login plugin
 
 Copyright (C) 2026  Jerry Jacobs <https://xor-gate.org> (since v6.0.0)
 
