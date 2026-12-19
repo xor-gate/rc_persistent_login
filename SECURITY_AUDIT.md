@@ -176,8 +176,9 @@ trigger this cleanup.
 Previously, a sibling subdomain could set a parent-domain cookie under the
 unprefixed name used by the plugin.
 
-**Fix:** persistent login runs only over HTTPS and defaults to `__Host-plogin`.
-Custom names must also start with `__Host-`. The login cookie always uses
+**Fix:** persistent login runs only over HTTPS and the plugin always prefixes
+the configured cookie name (default `plogin`) with `__Host-`, so the browser
+cookie is `__Host-plogin` by default. The login cookie always uses
 `Secure`, `HttpOnly`, `Path=/`, and no `Domain`, retaining
 Roundcube's `SameSite` policy. Legacy unprefixed cookies are ignored. Configure
 Roundcube's `force_https` to redirect HTTP requests.

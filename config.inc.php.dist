@@ -4,7 +4,7 @@
 // ----------------------------------
 
 // Lifetime in MINUTES for both the persistent cookie and the encrypted token
-// (60 * 24 * 3 = 3 days). A successful remembered sign-in resets both expiries.
+// (3 * 24 * 60 = 3 days). A successful remembered sign-in resets both expiries.
 // An authenticated keep-alive or mailbox refresh can also renew them before
 // expiry, once the token reaches 24 hours of age or half its lifetime,
 // whichever comes first. No eligible request before expiry means no renewal.
@@ -19,15 +19,18 @@
 // Expiry does not end Roundcube's own web session, and its session_lifetime
 // does not need to match this setting. Once signed out without a usable
 // persistent cookie, sign in and tick "Keep me logged in" again.
-// Must be a positive integer. Invalid values (including 0 and -1) fall back
-// to 4320 and are logged.
-$config['plogin_expire_time_min'] = 60 * 24 * 3;
+// Must be a positive integer in minutes . Invalid values (including 0 and -1)
+// fall back to 4320 (3 days) are logged.
+$config['plogin_expire_time_min'] = 3 * 24 * 60;
 
-// HTTPS-only cookie name. Custom names must start with "__Host-".
-$config['plogin_cookie_name'] = '__Host-plogin';
+// Optional cookie name (default: "plogin"). The "__Host-" prefix is always
+// added, so the browser cookie is "__Host-<name>". Allowed: letters, digits,
+// ".", "_", "-"; must not start with "__". Invalid values are logged and the
+// default is used.
+//$config['plogin_cookie_name'] = 'plogin';
 
 // Secret used to derive the encryption key of the persistent login token (JWT).
-// At least 24 bytes, 32+ random bytes recommended, e.g. `openssl rand -base64 32`.
+// At least 32 bytes, 32+ random bytes recommended, e.g. `openssl rand -base64 32`.
 // When empty, Roundcube's "des_key" is used. Changing it revokes all tokens.
 $config['plogin_secret'] = '';
 
@@ -39,11 +42,6 @@ $config['plogin_audit_log_file'] = '';
 // Also log successful remembered sign-ins, cookie renewals, and validated
 // mailbox page loads when plogin_audit_log_file is set.
 $config['plogin_debug_enable'] = false;
-
-// ----------------------------------
-// IP BASED RESTRICTION
-// Since 5.0
-// ----------------------------------
 
 // List of allowed IP masks
 // e.g.: '127.0.0.1/32', '10.10.0.0/24', '1.1.1.0/24'

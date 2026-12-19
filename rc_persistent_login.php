@@ -17,7 +17,8 @@ class rc_persistent_login extends rcube_plugin
 {
 	const JWT_ISSUER = 'rc_persistent_login';
 	const JWT_AUDIENCE = 'rc_persistent_login/auth';
-	private const DEFAULT_COOKIE_NAME = '__Host-plogin';
+	private const COOKIE_PREFIX = '__Host-';
+	private const COOKIE_DEFAULT_NAME = 'plogin';
 	private const PREFERENCES_SECTION = 'plogin_persistent_login';
 
 	// Roundcube's well-known default des_key; never accept it as JWT secret.
@@ -94,11 +95,16 @@ class rc_persistent_login extends rcube_plugin
 			error_log('rc_persistent_login: invalid "plogin_expire_time_min", using default of ' . self::DEFAULT_EXPIRE_TIME_MIN . ' minutes');
 			$this->expire_time_min = self::DEFAULT_EXPIRE_TIME_MIN;
 		}
-		$this->cookie_name = $rcmail->config->get('plogin_cookie_name', self::DEFAULT_COOKIE_NAME);
-		if (!is_string($this->cookie_name) || !preg_match('/\A__Host-[A-Za-z0-9_.-]+\z/', $this->cookie_name)) {
-			error_log('rc_persistent_login: invalid "plogin_cookie_name", using ' . self::DEFAULT_COOKIE_NAME);
-			$this->cookie_name = self::DEFAULT_COOKIE_NAME;
+		$cookie_name = $rcmail->config->get('plogin_cookie_name', self::COOKIE_DEFAULT_NAME);
+		// Accept legacy full names such as "__Host-plogin"; the prefix is always added below.
+		if (is_string($cookie_name) && stripos($cookie_name, self::COOKIE_PREFIX) === 0) {
+			$cookie_name = substr($cookie_name, strlen(self::COOKIE_PREFIX));
 		}
+		if (!is_string($cookie_name) || !preg_match('/\A(?!__)[A-Za-z0-9_.-]+\z/', $cookie_name)) {
+			error_log('rc_persistent_login: invalid "plogin_cookie_name", using ' . self::COOKIE_DEFAULT_NAME);
+			$cookie_name = self::COOKIE_DEFAULT_NAME;
+		}
+		$this->cookie_name = self::COOKIE_PREFIX . $cookie_name;
 
 		$secret = (string) $rcmail->config->get('plogin_secret', '');
 		if ($secret === '') {

@@ -1,11 +1,12 @@
 # Roundcube Webmail Secure Persistent Login Plugin (`xor-gate/rc_persistent_login`)
 
-Provides a "Keep me logged in" aka "Remember Me" functionality for [Roundcube][roundcube].
+Provides a secure and database-less "Keep me logged in" aka "Remember Me" functionality for
+selfhost [Roundcube Webmail][roundcube] instances.
 
 ![Login with Larry Skin](docs/login_elastic.png)
 
 > [!TIP]
-> This project is a hard-fork of the stable and unmaintained github.com/mfreiholz/persistent_login
+> This project is a hard-fork of the unmaintained [github.com/mfreiholz/persistent_login](https://github.com/mfreiholz/persistent_login)
 > it has the database requirement stripped. And the security mechanism is improved to use JWT
 > (JSON Web Tokens) mechanism.
 >
@@ -117,7 +118,7 @@ the keys in Roundcube's main `config/config.inc.php`.
 |-----|---------|------|-------------|
 | `session_lifetime` | 10 | minutes | Roundcube's own web session lifetime. It does not need to match `plogin_expire_time_min`. |
 | `plogin_expire_time_min` | `4320` (3 days) | minutes | Sliding lifetime of the persistent login cookie and token, separate from Roundcube's `session_lifetime`. Must be a positive integer; invalid values fall back to the default and an error is logged. |
-| `plogin_cookie_name` | `'__Host-plogin'` | | Custom names must start with `__Host-` and have a nonempty suffix of letters, digits, dots, underscores or hyphens. Invalid names log a warning and fall back to the default. |
+| `plogin_cookie_name` | `'plogin'` | | Optional. The plugin always adds the `__Host-` prefix, so the browser cookie is `__Host-<name>` (`__Host-plogin` by default); a configured `__Host-` prefix is stripped first. The name must be nonempty, use only letters, digits, dots, underscores or hyphens and not start with `__`. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Secret the token encryption key is derived from. Falls back to `des_key` when empty. See [Secret](#secret). |
 | `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
 | `plogin_debug_enable` | `false` | | Set to `true` to cap the renewal threshold at one minute and include `ev_session_used` and `ev_session_renewed` when `plogin_audit_log_file` is configured. |
@@ -258,7 +259,7 @@ Version 6 is a breaking release:
    | Old key | New key |
    |---------|---------|
    | `ifpl_login_expire` (seconds) | `plogin_expire_time_min` (**minutes**, divide the old value by 60) |
-   | `ifpl_cookie_name` | `plogin_cookie_name` |
+   | `ifpl_cookie_name` | `plogin_cookie_name` (the `__Host-` prefix is always added, e.g. `_pt` becomes `__Host-_pt`) |
    | `ifpl_netmask_whitelist` | `plogin_netmask_whitelist` |
    | (new) | `plogin_secret`, needs to be at least 32 characters |
    | `ifpl_use_auth_tokens`, `db_table_auth_tokens` | removed (no database) |
@@ -375,7 +376,7 @@ later (`GPL-3.0-or-later`). See [LICENSE.md](LICENSE.md).
  - `session_id`: extra strong server side check if this is a valid session (optional)
  - `refresh_token`: token to refresh the session
 - Audit log webgui with button when username == is_admin via `plogin_admin_userlist` where usename is full valid email address
-- Force `__Host-` cookie prefix from config file and default to `plogin` when unset
+- Audit log webhook (e.g to have another plugin to send email on rejected/expired)
 
 [roundcube]: http://roundcube.net/
 [github-release]: https://github.com/xor-gate/rc_persistent_login/releases

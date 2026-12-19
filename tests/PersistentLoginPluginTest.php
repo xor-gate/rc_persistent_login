@@ -115,7 +115,7 @@ class PersistentLoginPluginTest extends TestCase
 	{
 		$logger = $this->enableAudit();
 		$rcmail = rcmail::get_instance();
-		$rcmail->config->values['plogin_cookie_name'] = '__Host-test-plogin';
+		$rcmail->config->values['plogin_cookie_name'] = 'test-plogin';
 		$_POST['_plogin'] = '1';
 		$plugin = $this->plugin();
 		$plugin->authenticate($this->loginArgs());
@@ -274,7 +274,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array(), $logger->log_fetch_last_entries(10));
 	}
 
-	public function testLegacyConfiguredCookieIsIgnoredAndReplacedOnlyAfterOptIn(): void
+	public function testUnprefixedConfiguredNameIsPrefixedAndLegacyCookieIgnored(): void
 	{
 		rcmail::get_instance()->config->values['plogin_cookie_name'] = '_pt';
 		$_COOKIE['_pt'] = $this->jwt()->encode(array(
@@ -288,7 +288,32 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 		$_POST['_plogin'] = '1';
 		$plugin->login_after(array());
-		$this->assertSame('__Host-plogin', $this->lastCookie()['name']);
+		$this->assertSame('__Host-_pt', $this->lastCookie()['name']);
+	}
+
+	public static function cookieNameProvider(): array
+	{
+		return array(
+			'plain' => array('webmail', '__Host-webmail'),
+			'prefixed' => array('__Host-webmail', '__Host-webmail'),
+			'lowercase prefix' => array('__host-webmail', '__Host-webmail'),
+			'other prefix' => array('__Secure-x', '__Host-plogin'),
+			'space' => array('a b', '__Host-plogin'),
+			'empty' => array('', '__Host-plogin'),
+			'prefix only' => array('__Host-', '__Host-plogin'),
+			'array' => array(array('x'), '__Host-plogin'),
+		);
+	}
+
+	#[DataProvider('cookieNameProvider')]
+	public function testConfiguredCookieNameIsAlwaysHostPrefixed($configured, string $expected): void
+	{
+		rcmail::get_instance()->config->values['plogin_cookie_name'] = $configured;
+		$_POST['_plogin'] = '1';
+		$plugin = $this->plugin();
+		$plugin->authenticate($this->loginArgs());
+		$plugin->login_after(array());
+		$this->assertSame($expected, $this->lastCookie()['name']);
 	}
 
 	public function testHostCookieOverridesSessionScopeAndKeepsSameSite(): void
@@ -298,7 +323,7 @@ class PersistentLoginPluginTest extends TestCase
 			$this->assertTrue(session_set_cookie_params(array(
 				'path' => '/webmail', 'domain' => 'example.org', 'samesite' => 'Strict',
 			)));
-			rcmail::get_instance()->config->values['plogin_cookie_name'] = '__Host-webmail';
+			rcmail::get_instance()->config->values['plogin_cookie_name'] = 'webmail';
 			$_POST['_plogin'] = '1';
 			$plugin = $this->plugin();
 			$plugin->authenticate($this->loginArgs());
