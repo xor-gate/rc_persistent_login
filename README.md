@@ -68,8 +68,7 @@ any required network access restrictions in trusted infrastructure.
 |----------------------------|-------------|-----------------------------------------------------------------|
 | `plogin_secret`            | (required)  | Random server-side encryption secret, at least 32 bytes         |
 | `plogin_expire_min`        | `4320` (3d) | Persistent login (cookie) expire time in minutes (cookie & JWT) |
-| `plogin_audit_log_file`    | `''`        | Optional local JSON Lines audit log                              |
-| `plogin_audit_log`         | `''`        | Optional HTTPS JSON webhook URL (HTTP allowed only in debug)    |
+| `plogin_audit_log`         | `''`        | Optional local JSON Lines path and/or HTTPS webhook URL (HTTP allowed only in debug) |
 | `plogin_debug_enable`      | `false`     | Enable debug preferences, audit events and shorter renewal threshold |
 | `plogin_max_lifetime_days` | `30`        | Absolute persistent maximum login age (from UUIDv7 client ID creation time) |
 

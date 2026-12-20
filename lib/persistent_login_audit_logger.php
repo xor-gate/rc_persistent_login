@@ -1,8 +1,8 @@
 <?php
 
-require_once __DIR__ . '/persistent_login_audit_log_entry.php';
+require_once __DIR__ . '/persistent_login_audit_destination.php';
 
-final class persistent_login_audit_logger
+final class persistent_login_audit_logger implements persistent_login_audit_destination
 {
 	private const READ_SIZE = 8192;
 
@@ -11,6 +11,11 @@ final class persistent_login_audit_logger
 		if (trim($filename) === '' || str_contains($filename, "\0") || str_contains($filename, '://')) {
 			throw new InvalidArgumentException('Audit log requires a local filename');
 		}
+	}
+
+	public function destination_type(): string
+	{
+		return 'file';
 	}
 
 	public function log(persistent_login_audit_log_entry $entry): void

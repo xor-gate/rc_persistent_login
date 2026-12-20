@@ -118,7 +118,7 @@ class PersistentLoginPluginTest extends TestCase
 		$filename = tempnam(sys_get_temp_dir(), 'plogin-plugin-audit-');
 		$this->assertNotFalse($filename);
 		$this->audit_file = $filename;
-		rcmail::get_instance()->config->values['plogin_audit_log_file'] = $filename;
+		rcmail::get_instance()->config->values['plogin_audit_log'] = $filename;
 		return new persistent_login_audit_logger($filename);
 	}
 
@@ -218,8 +218,8 @@ class PersistentLoginPluginTest extends TestCase
 		$prefs = array('section' => 'plogin_persistent_login', 'blocks' => array(), 'current' => 'plogin_persistent_login');
 		persistent_login_plugin_stub::$cookies = array();
 
-		foreach (array($this->audit_file, '') as $log_file) {
-			$rcmail->config->values['plogin_audit_log_file'] = $log_file;
+		foreach (array($this->audit_file, '') as $audit_log) {
+			$rcmail->config->values['plogin_audit_log'] = $audit_log;
 			$plugin = $this->plugin();
 			$sections = ($plugin->hooks['preferences_sections_list'])(array('list' => array(), 'cols' => array('section')));
 			$this->assertSame('Persistent Login', $sections['list']['plogin_persistent_login']['section']);
@@ -845,7 +845,7 @@ class PersistentLoginPluginTest extends TestCase
 		$logger = $this->enableAudit();
 		$config = rcmail::get_instance()->config;
 		$config->values['plogin_debug_enable'] = true;
-		$config->values['plogin_audit_log'] = $this->startWebhook(3);
+		$config->values['plogin_audit_log'] = array($this->audit_file, $this->startWebhook(3));
 		$_POST['_plogin'] = '1';
 		$plugin = $this->plugin();
 		$plugin->authenticate($this->loginArgs());
@@ -886,9 +886,8 @@ class PersistentLoginPluginTest extends TestCase
 	public function testLocalLogFailureDoesNotPreventWebhookDelivery(): void
 	{
 		$config = rcmail::get_instance()->config;
-		$config->values['plogin_audit_log_file'] = sys_get_temp_dir();
 		$config->values['plogin_debug_enable'] = true;
-		$config->values['plogin_audit_log'] = $this->startWebhook(1);
+		$config->values['plogin_audit_log'] = array(sys_get_temp_dir(), $this->startWebhook(1));
 		$errors = tempnam(sys_get_temp_dir(), 'plogin-errors-');
 		$this->assertNotFalse($errors);
 		$previous = ini_set('error_log', $errors);
@@ -914,7 +913,7 @@ class PersistentLoginPluginTest extends TestCase
 		$logger = $this->enableAudit();
 		$config = rcmail::get_instance()->config;
 		$config->values['plogin_debug_enable'] = true;
-		$config->values['plogin_audit_log'] = $this->startWebhook($status === 302 ? 2 : 1, $status);
+		$config->values['plogin_audit_log'] = array($this->audit_file, $this->startWebhook($status === 302 ? 2 : 1, $status));
 		$errors = tempnam(sys_get_temp_dir(), 'plogin-errors-');
 		$this->assertNotFalse($errors);
 		$previous = ini_set('error_log', $errors);
@@ -945,19 +944,19 @@ class PersistentLoginPluginTest extends TestCase
 		return array('redirect' => array(302), 'server error' => array(500));
 	}
 
-	#[DataProvider('invalidWebhookConfigurations')]
-	public function testInvalidWebhookConfigurationIsReported(mixed $url, mixed $debug): void
+	#[DataProvider('invalidAuditLogConfigurations')]
+	public function testInvalidAuditLogConfigurationIsReported(mixed $audit_log, mixed $debug): void
 	{
 		$config = rcmail::get_instance()->config;
 		$config->values['plogin_debug_enable'] = $debug;
-		$config->values['plogin_audit_log'] = $url;
+		$config->values['plogin_audit_log'] = $audit_log;
 		$errors = tempnam(sys_get_temp_dir(), 'plogin-errors-');
 		$this->assertNotFalse($errors);
 		$previous = ini_set('error_log', $errors);
 		try {
 			$plugin = $this->plugin();
 			$this->assertArrayNotHasKey('ready', $plugin->hooks);
-			$this->assertStringContainsString('invalid "plogin_audit_log" webhook URL', file_get_contents($errors));
+			$this->assertStringContainsString('invalid "plogin_audit_log"', file_get_contents($errors));
 		}
 		finally {
 			ini_set('error_log', $previous);
@@ -965,7 +964,7 @@ class PersistentLoginPluginTest extends TestCase
 		}
 	}
 
-	public static function invalidWebhookConfigurations(): array
+	public static function invalidAuditLogConfigurations(): array
 	{
 		return array(
 			'http without debug' => array('http://example.org/audit', false),
@@ -974,8 +973,37 @@ class PersistentLoginPluginTest extends TestCase
 			'malformed URL' => array('https://', true),
 			'embedded credentials' => array('https://user:pass@example.org/audit', true),
 			'fragment' => array('https://example.org/audit#fragment', true),
-			'not a string' => array(array(), true),
+			'relative file path' => array('var/log/audit.jsonl', true),
+			'protocol-relative path' => array('//example.org/audit', true),
+			'whitespace only' => array('   ', true),
+			'control character in path' => array("/tmp/audit\n.jsonl", true),
+			'not a string or array' => array(123, true),
+			'boolean' => array(true, true),
+			'null' => array(null, true),
+			'associative array' => array(array('file' => '/tmp/audit.jsonl'), true),
+			'empty string in list' => array(array(''), true),
+			'non-string item in list' => array(array(123), true),
 		);
+	}
+
+	public function testEmptyListAndLegacyFileConfigDisableAuditingWithoutErrors(): void
+	{
+		$errors = tempnam(sys_get_temp_dir(), 'plogin-errors-');
+		$this->assertNotFalse($errors);
+		$previous = ini_set('error_log', $errors);
+		try {
+			$config = rcmail::get_instance()->config;
+			$config->values['plogin_debug_enable'] = true;
+			$config->values['plogin_audit_log'] = array();
+			$config->values['plogin_audit_log_file'] = '/tmp/legacy-ignored.jsonl';
+			$plugin = $this->plugin();
+			$this->assertArrayNotHasKey('ready', $plugin->hooks);
+			$this->assertSame('', file_get_contents($errors));
+		}
+		finally {
+			ini_set('error_log', $previous);
+			unlink($errors);
+		}
 	}
 
 	public function testHttpsWebhookConfigurationIsAcceptedWithoutDebug(): void
@@ -984,8 +1012,39 @@ class PersistentLoginPluginTest extends TestCase
 		$config->values['plogin_audit_log'] = 'https://example.org/audit';
 		$plugin = $this->plugin();
 		$this->assertArrayNotHasKey('ready', $plugin->hooks);
-		$property = new ReflectionProperty(rc_persistent_login::class, 'audit_webhook');
-		$this->assertInstanceOf(persistent_login_audit_webhook::class, $property->getValue($plugin));
+		$property = new ReflectionProperty(rc_persistent_login::class, 'audit');
+		$audit = $property->getValue($plugin);
+		$this->assertInstanceOf(persistent_login_audit::class, $audit);
+		$this->assertTrue($audit->is_enabled());
+		$this->assertCount(1, $audit->destinations());
+		$this->assertInstanceOf(persistent_login_audit_webhook::class, $audit->destinations()[0]);
+	}
+
+	public function testMixedValidAndInvalidAuditListKeepsValidDestination(): void
+	{
+		$filename = tempnam(sys_get_temp_dir(), 'plogin-plugin-audit-');
+		$this->assertNotFalse($filename);
+		$this->audit_file = $filename;
+		$errors = tempnam(sys_get_temp_dir(), 'plogin-errors-');
+		$this->assertNotFalse($errors);
+		$previous = ini_set('error_log', $errors);
+		try {
+			$config = rcmail::get_instance()->config;
+			$config->values['plogin_debug_enable'] = false;
+			$config->values['plogin_audit_log'] = array($filename, 'http://example.org/audit');
+			$_POST['_plogin'] = '1';
+			$plugin = $this->plugin();
+			$plugin->authenticate($this->loginArgs());
+			$plugin->login_after(array());
+			$entries = (new persistent_login_audit_logger($filename))->log_fetch_last_entries(10);
+			$this->assertCount(1, $entries);
+			$this->assertSame(persistent_login_audit_log_event_id::ev_session_created, $entries[0]->event_id);
+			$this->assertStringContainsString('invalid "plogin_audit_log"', file_get_contents($errors));
+		}
+		finally {
+			ini_set('error_log', $previous);
+			unlink($errors);
+		}
 	}
 
 	private function validMailboxToken(array $claims = array(), bool $with_client_id = true): string
@@ -1033,7 +1092,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->enableAudit();
 		$config = rcmail::get_instance()->config;
 		$config->values['plogin_debug_enable'] = true;
-		$config->values['plogin_audit_log_file'] = dirname($this->audit_file);
+		$config->values['plogin_audit_log'] = dirname($this->audit_file);
 		$_COOKIE['__Host-plogin'] = $this->validMailboxToken();
 		$mail = array('task' => 'mail', 'action' => '');
 
@@ -1302,14 +1361,14 @@ class PersistentLoginPluginTest extends TestCase
 		$this->enableAudit();
 		$previous = ini_set('error_log', $this->audit_file);
 		try {
-			foreach (array('', dirname($this->audit_file)) as $filename) {
-				rcmail::get_instance()->config->values['plogin_audit_log_file'] = $filename;
+			foreach (array('', array(), dirname($this->audit_file)) as $audit_config) {
+				rcmail::get_instance()->config->values['plogin_audit_log'] = $audit_config;
 				$_POST['_plogin'] = '1';
 				$plugin = $this->plugin();
 				$plugin->authenticate($this->loginArgs());
 				$plugin->login_after(array());
 				$this->assertSame('alice@example.org', $this->jwt()->decode($this->lastCookie()['value'])['sub']);
-				if ($filename === '') {
+				if ($audit_config === '' || $audit_config === array()) {
 					$this->assertSame('', file_get_contents($this->audit_file));
 				}
 			}

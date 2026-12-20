@@ -1,8 +1,8 @@
 <?php
 
-require_once __DIR__ . '/persistent_login_audit_log_entry.php';
+require_once __DIR__ . '/persistent_login_audit_destination.php';
 
-final class persistent_login_audit_webhook
+final class persistent_login_audit_webhook implements persistent_login_audit_destination
 {
 	public function __construct(private readonly string $url, bool $debug_enabled = false)
 	{
@@ -16,6 +16,11 @@ final class persistent_login_audit_webhook
 		) {
 			throw new InvalidArgumentException('Invalid audit webhook URL');
 		}
+	}
+
+	public function destination_type(): string
+	{
+		return 'webhook';
 	}
 
 	public function log(persistent_login_audit_log_entry $entry): void

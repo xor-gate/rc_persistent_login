@@ -135,8 +135,7 @@ the keys in Roundcube's main `config/config.inc.php`.
 | `plogin_max_lifetime_days` | `30` | days | Absolute maximum age from the UUIDv7 `client_id` timestamp. Must be between 1 and 36500; invalid values fall back to the default and an error is logged. |
 | `plogin_cookie_name` | `'plogin'` | | Optional. The plugin always adds the `__Host-` prefix, so the browser cookie is `__Host-<name>` (`__Host-plogin` by default); a configured `__Host-` prefix is stripped first. The name must be nonempty, use only letters, digits, dots, underscores or hyphens and not start with `__`. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Required secret the token encryption key is derived from; at least 32 bytes. See [Secret](#secret-and-revoke-issued-tokens). |
-| `plogin_audit_log_file` | `''` | | Optional local JSON Lines audit log. See [Audit log](#audit-log). |
-| `plogin_audit_log` | `''` | | Optional HTTPS webhook URL for JSON audit events; HTTP is allowed only in debug mode. |
+| `plogin_audit_log` | `''` | | Optional local JSON Lines file path and/or HTTPS webhook URL (string or list array; HTTP is allowed only in debug mode). See [Audit log](#audit-log). |
 | `plogin_debug_enable` | `false` | | Set to `true` to enable the Persistent Login preferences section, cap the renewal threshold at one minute, and include `ev_session_used` and `ev_session_renewed` when an audit destination is configured. |
 
 The persistent login cookie is always `Secure` and `HttpOnly`,
@@ -171,22 +170,36 @@ separate random secret is recommended when token invalidation is acceptable.
 
 ### Audit log
 
-Set `$config['plogin_audit_log_file']` to an absolute path on a local
-filesystem to enable auditing. Use a trusted, access-restricted directory
-outside the web root that PHP-FPM can write to. The log records usernames;
-never put passwords, cookies, or tokens in audit context. Audit write
-failures are reported to PHP's error log without changing login behavior.
+Set `$config['plogin_audit_log']` to a string or a list array of strings to
+enable auditing, or leave it empty (`''` or `array()`) to disable it. Each
+destination is automatically treated as either a local JSON Lines file or a
+webhook URL:
 
-Optionally set `$config['plogin_audit_log']` to a webhook URL, independently
-of or alongside the local file. Each event is sent synchronously as a separate
-HTTP POST with a JSON body containing the same fields as a local record and
-`Content-Type: application/json`. Any 2xx response indicates success.
-Delivery uses a three-second stream timeout, does not follow redirects or retry, and
-failures are logged without interrupting login or the other destination.
-HTTPS with certificate and hostname verification is required; HTTP is allowed
-only when `plogin_debug_enable` is the boolean `true`. URL credentials and
-fragments are not supported. Use a trusted endpoint because events contain
-usernames and client identifiers; debug HTTP sends them unencrypted.
+- **Local file:** an absolute path on a local filesystem (for example
+  `'/var/log/roundcube/persistent-login.jsonl'`). Use a trusted,
+  access-restricted directory outside the web root that PHP-FPM can write to.
+- **Webhook URL:** an HTTPS URL (or HTTP only when `plogin_debug_enable` is
+  the boolean `true`). Each event is sent synchronously as a separate HTTP POST
+  with a JSON body containing the same fields as a local record and
+  `Content-Type: application/json`. Any 2xx response indicates success. Delivery
+  uses a three-second stream timeout, does not follow redirects or retry, and
+  verifies TLS certificates and hostnames. URL credentials and fragments are
+  not supported. Use a trusted endpoint because events contain usernames and
+  client identifiers; debug HTTP sends them unencrypted.
+
+A local file and a webhook (or multiple destinations) can be enabled
+independently or together:
+
+```php
+$config['plogin_audit_log'] = array(
+    '/var/log/roundcube/persistent-login.jsonl',
+    'https://audit.example.org/events',
+);
+```
+
+The log records usernames; never put passwords, cookies, or tokens in audit
+context. Audit write or delivery failures are reported to PHP's error log
+without changing login behavior or blocking other configured destinations.
 
 | Event ID | Recorded when |
 |----------|---------------|

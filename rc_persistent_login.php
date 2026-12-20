@@ -11,8 +11,7 @@
  * @website http://www.insanefactory.com/
 */
 require_once __DIR__ . '/lib/persistent_login_session.php';
-require_once __DIR__ . '/lib/persistent_login_audit_logger.php';
-require_once __DIR__ . '/lib/persistent_login_audit_webhook.php';
+require_once __DIR__ . '/lib/persistent_login_audit.php';
 
 class rc_persistent_login extends rcube_plugin
 {
@@ -38,8 +37,7 @@ class rc_persistent_login extends rcube_plugin
 	private int $max_lifetime_days;
 
 	private persistent_login_session $session;
-	private ?persistent_login_audit_logger $audit_logger = null;
-	private ?persistent_login_audit_webhook $audit_webhook = null;
+	private ?persistent_login_audit $audit = null;
 	private bool $debug_enabled = false;
 
 	// temporary variable to hold the login information from "authenticate()" method
@@ -116,33 +114,11 @@ class rc_persistent_login extends rcube_plugin
 			return;
 		}
 
-		$filename = $rcmail->config->get('plogin_audit_log_file', '');
 		$this->debug_enabled = $rcmail->config->get('plogin_debug_enable', false) === true;
-		$this->audit_logger = null;
-		if ($filename !== '') {
-			try {
-				if (!is_string($filename)) {
-					throw new InvalidArgumentException('Audit log requires a local filename');
-				}
-				$this->audit_logger = new persistent_login_audit_logger($filename);
-			}
-			catch (InvalidArgumentException $e) {
-				error_log('rc_persistent_login: invalid "plogin_audit_log_file"');
-			}
-		}
-		$url = $rcmail->config->get('plogin_audit_log', '');
-		$this->audit_webhook = null;
-		if ($url !== '') {
-			try {
-				if (!is_string($url)) {
-					throw new InvalidArgumentException('Invalid audit webhook URL');
-				}
-				$this->audit_webhook = new persistent_login_audit_webhook($url, $this->debug_enabled);
-			}
-			catch (InvalidArgumentException $e) {
-				error_log('rc_persistent_login: invalid "plogin_audit_log" webhook URL');
-			}
-		}
+		$this->audit = persistent_login_audit::from_config(
+			$rcmail->config->get('plogin_audit_log', ''),
+			$this->debug_enabled
+		);
 
 		// login form modification hook.
 		$this->add_hook('template_object_loginform', array($this,'persistent_login_loginform'));
@@ -548,7 +524,7 @@ class rc_persistent_login extends rcube_plugin
 
 	private function has_audit_destination(): bool
 	{
-		return $this->audit_logger !== null || $this->audit_webhook !== null;
+		return $this->audit !== null && $this->audit->is_enabled();
 	}
 
 	private function audit(
@@ -558,21 +534,9 @@ class rc_persistent_login extends rcube_plugin
 		if (!$this->has_audit_destination() || !is_string($username) || $username === '') {
 			return;
 		}
-		$entry = new persistent_login_audit_log_entry(
+		$this->audit->log(new persistent_login_audit_log_entry(
 			$event, $username, time(), $context, $client_id?->toString(), $expires_at
-		);
-		foreach (array($this->audit_logger, $this->audit_webhook) as $destination) {
-			if ($destination === null) {
-				continue;
-			}
-			try {
-				$destination->log($entry);
-			}
-			catch (RuntimeException | JsonException $e) {
-				error_log('rc_persistent_login: unable to write persistent login audit event (' . $event->value . ')'
-					. ($destination instanceof persistent_login_audit_webhook ? ' to webhook: ' . $e->getMessage() : ''));
-			}
-		}
+		));
 	}
 
 	private function reject_persistent_cookie(persistent_login_audit_log_event_id $event, string $username, ?UUIDv7 $client_id = null): void

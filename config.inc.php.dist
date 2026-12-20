@@ -41,13 +41,10 @@ $config['plogin_max_lifetime_days'] = 30;
 // invalid, the plugin is disabled and an error is written to PHP's error log.
 $config['plogin_secret'] = '';
 
-// Optional JSON Lines audit log. Use an absolute local path outside the web root.
-// Leave empty to disable auditing.
-$config['plogin_audit_log_file'] = '';
-
-// Optional audit webhook URL. Each event is sent as a JSON POST. HTTPS is
-// required; HTTP is allowed only when plogin_debug_enable is boolean true.
-// The webhook and local file can be enabled independently or together.
+// Optional audit log destination(s). Accepts a single string or an array of
+// strings: an absolute local JSON Lines file path outside the web root, an
+// HTTPS webhook URL (JSON POST; HTTP is allowed only when plogin_debug_enable
+// is boolean true), or both together. Leave empty ('' or []) to disable.
 $config['plogin_audit_log'] = '';
 
 // Cap the renewal threshold at one minute; shorter half-lifetimes still apply.
