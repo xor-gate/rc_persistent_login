@@ -743,12 +743,14 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testFailedRememberedLoginExpiresCookie(): void
 	{
+		$logger = $this->enableAudit();
+		$client_id = (new UUIDv7())->create()->toString();
 		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
 			'sub' => 'alice@example.org',
 			'host' => 'imap.example.org',
 			'pwd' => $_SESSION['password'],
 			'exp' => time() + 3600,
-			'client_id' => (new UUIDv7())->create()->toString(),
+			'client_id' => $client_id,
 		) + $this->roamingClaims());
 		$plugin = $this->plugin();
 		$auth = $plugin->authenticate($this->loginArgs());
@@ -758,6 +760,118 @@ class PersistentLoginPluginTest extends TestCase
 		$args = array('user' => $auth['user'], 'host' => $auth['host']);
 		$this->assertSame($args, ($plugin->hooks['login_failed'])($args));
 		$this->assertCookieRemoved();
+
+		($plugin->hooks['login_failed'])($args);
+		$entries = $logger->log_fetch_last_entries(10);
+		$this->assertCount(1, $entries);
+		$this->assertSame(persistent_login_audit_log_event_id::ev_session_rejected, $entries[0]->event_id);
+		$this->assertSame('alice@example.org', $entries[0]->username);
+		$this->assertSame('imap credentials rejected', $entries[0]->context);
+		$this->assertSame($client_id, $entries[0]->client_id);
+	}
+
+	#[DataProvider('imapHostValidationCases')]
+	public function testAuthenticateValidatesCookieImapHostAgainstConfiguredHosts(
+		array $config_overrides,
+		string $cookie_host,
+		bool $expected_valid
+	): void {
+		$logger = $this->enableAudit();
+		$config = rcmail::get_instance()->config;
+		foreach ($config_overrides as $key => $value) {
+			$config->values[$key] = $value;
+		}
+		$client_id = (new UUIDv7())->create()->toString();
+		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
+			'sub' => 'alice@example.org',
+			'host' => $cookie_host,
+			'pwd' => $_SESSION['password'],
+			'exp' => time() + 3600,
+			'client_id' => $client_id,
+		) + $this->roamingClaims());
+
+		$plugin = $this->plugin();
+		$input = $this->loginArgs();
+		$auth = $plugin->authenticate($input);
+		if ($expected_valid) {
+			$this->assertTrue($auth['valid']);
+			$this->assertSame($cookie_host, $auth['host']);
+			$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+			$this->assertSame(array(), $logger->log_fetch_last_entries(10));
+			return;
+		}
+
+		$this->assertSame($input, $auth);
+		$this->assertCookieRemoved();
+		$entries = $logger->log_fetch_last_entries(10);
+		$this->assertCount(1, $entries);
+		$this->assertSame(persistent_login_audit_log_event_id::ev_session_rejected, $entries[0]->event_id);
+		$this->assertSame('alice@example.org', $entries[0]->username);
+		$this->assertSame('imap host not allowed', $entries[0]->context);
+		$this->assertSame($client_id, $entries[0]->client_id);
+	}
+
+	public static function imapHostValidationCases(): array
+	{
+		return array(
+			'single string exact match' => array(
+				array('imap_host' => 'ssl://imap.example.org:993'), 'ssl://imap.example.org:993', true,
+			),
+			'single string default ssl port normalized' => array(
+				array('imap_host' => 'ssl://imap.example.org'), 'ssl://imap.example.org:993', true,
+			),
+			'single string rejects wrong host' => array(
+				array('imap_host' => 'ssl://imap.example.org:993'), 'ssl://evil.example.net:993', false,
+			),
+			'single string rejects scheme downgrade' => array(
+				array('imap_host' => 'ssl://imap.example.org:993'), 'imap.example.org', false,
+			),
+			'single string rejects wrong port' => array(
+				array('imap_host' => 'ssl://imap.example.org:993'), 'ssl://imap.example.org:1993', false,
+			),
+			'numeric list allows second host' => array(
+				array('imap_host' => array('ssl://imap1.example.org:993', 'tls://imap2.example.org:143')),
+				'tls://imap2.example.org',
+				true,
+			),
+			'numeric list rejects unlisted host' => array(
+				array('imap_host' => array('ssl://imap1.example.org:993', 'tls://imap2.example.org:143')),
+				'ssl://imap2.example.org:993',
+				false,
+			),
+			'associative host label map allows key' => array(
+				array('imap_host' => array('ssl://imap.example.org:993' => 'Primary Server')),
+				'SSL://IMAP.EXAMPLE.ORG:993',
+				true,
+			),
+			'associative host label map rejects label' => array(
+				array('imap_host' => array('ssl://imap.example.org:993' => 'Primary Server')),
+				'Primary Server',
+				false,
+			),
+			'associative host domain map allows key' => array(
+				array('imap_host' => array('ssl://imap.example.org:993' => array('example.org'))),
+				'ssl://imap.example.org:993',
+				true,
+			),
+			'legacy default_host fallback enforces host' => array(
+				array('default_host' => 'ssl://imap.example.org:993'), 'ssl://other.example.org:993', false,
+			),
+			'explicit blank imap_host overrides default_host' => array(
+				array('imap_host' => '', 'default_host' => 'ssl://other.example.org:993'),
+				'ssl://imap.example.org:993',
+				true,
+			),
+			'blank imap_host still rejects empty host' => array(
+				array('imap_host' => ''), '', false,
+			),
+			'blank imap_host still rejects path in host' => array(
+				array('imap_host' => ''), 'imap.example.org/foo', false,
+			),
+			'blank imap_host still rejects non-imap scheme' => array(
+				array('imap_host' => ''), 'http://imap.example.org', false,
+			),
+		);
 	}
 
 	public function testFailedFormLoginDoesNotExpireCookie(): void
@@ -1316,12 +1430,13 @@ class PersistentLoginPluginTest extends TestCase
 
 		$entries = $logger->log_fetch_last_entries(10);
 		$this->assertSame(array(
-			persistent_login_audit_log_event_id::ev_session_error,
+			persistent_login_audit_log_event_id::ev_session_rejected,
 			persistent_login_audit_log_event_id::ev_session_error,
 			persistent_login_audit_log_event_id::ev_session_error,
 			persistent_login_audit_log_event_id::ev_session_rejected,
 			persistent_login_audit_log_event_id::ev_session_expired,
 		), array_column($entries, 'event_id'));
+		$this->assertSame('imap credentials rejected', $entries[0]->context);
 		$this->assertSame(array_fill(0, 5, 'verified@example.org'), array_column($entries, 'username'));
 	}
 
@@ -1585,5 +1700,13 @@ class PersistentLoginPluginTest extends TestCase
 
 		$this->assertSame(array(persistent_login_audit_log_event_id::ev_session_error),
 			array_column($logger->log_fetch_last_entries(10), 'event_id'));
+	}
+
+	public function testRenewalRejectsCookieForDisallowedImapHost(): void
+	{
+		[$renew] = $this->seedRenewal(10, 305, 'keep_alive');
+		rcmail::get_instance()->config->values['imap_host'] = 'ssl://other.example.org:993';
+		$renew(array());
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 	}
 }

@@ -1,15 +1,15 @@
 <?php
 /**
- * Plugin which provides a persistent login functionality.
+ * Roundcube Webmail Plugin which provides a persistent login functionality.
  * Also known as "remembery me" or "stay logged in" function.
  *
  * The login credentials are stored client-side in an encrypted and
- * authenticated JSON Web Token (JWE, dir + A256GCM). No database is used.
- *
- * @version @package_version@
- * @author insaneFactory, Manuel Freiholz
- * @website http://www.insanefactory.com/
-*/
+ * authenticated JSON Web Token cookie (JWE, dir + A256GCM). No database is used.
+ * 
+ * For more information, refer to the plugin documentation.
+ * @author Jerry Jacobs, Manuel Freiholz
+ * @website https://github.com/xor-gate/rc_persistent_login
+ */
 require_once __DIR__ . '/lib/persistent_login_session.php';
 require_once __DIR__ . '/lib/persistent_login_audit.php';
 
@@ -214,6 +214,13 @@ class rc_persistent_login extends rcube_plugin
 			return $args;
 		}
 
+		if (!$this->is_allowed_imap_host($remembered['host'])) {
+			error_log('rc_persistent_login: remembered login rejected: IMAP host not allowed');
+			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_rejected,
+				$remembered['user'], $remembered['client_id'], 'imap host not allowed');
+			return $args;
+		}
+
 		$password = rcmail::get_instance()->decrypt($remembered['encrypted_password']);
 		if (!is_string($password) || $password === '') {
 			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error,
@@ -289,6 +296,10 @@ class rc_persistent_login extends rcube_plugin
 			error_log('rc_persistent_login: persistent cookie not renewed: ' . $mismatch);
 			return $args;
 		}
+		if (!$this->is_allowed_imap_host($remembered['host'])) {
+			error_log('rc_persistent_login: persistent cookie not renewed: IMAP host not allowed');
+			return $args;
+		}
 
 		$client_id = $this->write_persistent_cookie($remembered['user'], $remembered['host'],
 			$remembered['encrypted_password'], $expires, $remembered['roaming'], $remembered['rotated'], $remembered['client_id']);
@@ -301,22 +312,87 @@ class rc_persistent_login extends rcube_plugin
 
 	private function active_login_mismatch(string $username, string $endpoint): ?string
 	{
-		// Match the IMAP endpoint using the same normalization as Roundcube's login.
-		$uri = rcube_utils::parse_host($endpoint);
-		if (!$uri) {
+		$target = $this->normalize_imap_endpoint($endpoint);
+		if ($target === null) {
 			return 'invalid IMAP host';
 		}
 
-		[$host, $scheme, $port] = rcube_utils::parse_host_uri($uri, 143, 993);
-		$ssl = in_array($scheme, array('ssl', 'imaps', 'tls'), true) ? $scheme : false;
+		$session_host = $_SESSION['storage_host'] ?? null;
 		if ($username !== ($_SESSION['username'] ?? null)
-			|| rcube_utils::idn_to_ascii($host) !== ($_SESSION['storage_host'] ?? null)
-			|| $ssl !== ($_SESSION['storage_ssl'] ?? null)
-			|| $port !== ($_SESSION['storage_port'] ?? null)
+			|| !is_string($session_host)
+			|| $target['host'] !== strtolower(rcube_utils::idn_to_ascii($session_host))
+			|| $target['ssl'] !== ($_SESSION['storage_ssl'] ?? null)
+			|| $target['port'] !== ($_SESSION['storage_port'] ?? null)
 		) {
 			return 'active login does not match';
 		}
 		return null;
+	}
+
+	private function is_allowed_imap_host(string $endpoint): bool
+	{
+		$target = $this->normalize_imap_endpoint($endpoint);
+		if ($target === null) {
+			return false;
+		}
+
+		$config = rcmail::get_instance()->config;
+		$configured = $config->get('imap_host');
+		if ($configured === null) {
+			$configured = $config->get('default_host');
+		}
+		if ($configured === null || $configured === '' || $configured === array()) {
+			return true;
+		}
+
+		$candidates = array();
+		if (is_string($configured)) {
+			$candidates[] = $configured;
+		}
+		elseif (is_array($configured)) {
+			foreach ($configured as $key => $value) {
+				$candidate = is_string($key) ? $key : $value;
+				if (is_string($candidate) && $candidate !== '') {
+					$candidates[] = $candidate;
+				}
+			}
+		}
+
+		foreach ($candidates as $candidate) {
+			if ($target === $this->normalize_imap_endpoint($candidate)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** @return array{host: string, ssl: string|false, port: int}|null */
+	private function normalize_imap_endpoint(string $endpoint): ?array
+	{
+		if ($endpoint === '' || strpbrk($endpoint, "\r\n\0") !== false) {
+			return null;
+		}
+
+		// Match the IMAP endpoint using the same normalization as Roundcube's login.
+		$uri = rcube_utils::parse_host($endpoint);
+		if (!$uri) {
+			return null;
+		}
+
+		[$host, $scheme, $port] = rcube_utils::parse_host_uri($uri, 143, 993);
+		if (!is_string($host) || $host === '' || strpbrk($host, "/@\r\n\0") !== false) {
+			return null;
+		}
+		$scheme = is_string($scheme) ? strtolower($scheme) : null;
+		if ($scheme !== null && !in_array($scheme, array('ssl', 'imaps', 'tls', 'tcp'), true)) {
+			return null;
+		}
+		$ssl = in_array($scheme, array('ssl', 'imaps', 'tls'), true) ? $scheme : false;
+		return array(
+			'host' => strtolower(rcube_utils::idn_to_ascii($host)),
+			'ssl' => $ssl,
+			'port' => (int) $port,
+		);
 	}
 
 	public function preferences_sections_list(array $args): array
@@ -480,8 +556,15 @@ class rc_persistent_login extends rcube_plugin
 	{
 		if ($this->roaming_claims !== null) {
 			$this->roaming_claims = null;
-			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_error,
-				$this->authenticate_args['user'], $this->client_id);
+			$this->roaming_ip_changed = false;
+			$client_id = $this->client_id;
+			$this->client_id = null;
+			$this->reject_persistent_cookie(
+				persistent_login_audit_log_event_id::ev_session_rejected,
+				$this->authenticate_args['user'],
+				$client_id,
+				'imap credentials rejected'
+			);
 		}
 
 		return $args;
@@ -539,10 +622,14 @@ class rc_persistent_login extends rcube_plugin
 		));
 	}
 
-	private function reject_persistent_cookie(persistent_login_audit_log_event_id $event, string $username, ?UUIDv7 $client_id = null): void
-	{
+	private function reject_persistent_cookie(
+		persistent_login_audit_log_event_id $event,
+		string $username,
+		?UUIDv7 $client_id = null,
+		array|string $context = array()
+	): void {
 		$this->unset_persistent_cookie();
-		$this->audit($event, $username, client_id: $client_id);
+		$this->audit($event, $username, $context, client_id: $client_id);
 	}
 
 	///////////////////////////////////////////////////////////////////////////

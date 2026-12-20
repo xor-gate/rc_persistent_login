@@ -207,7 +207,7 @@ without changing login behavior or blocking other configured destinations.
 | `ev_session_renewed` | With debug enabled, an authenticated keep-alive or refresh successfully schedules a persistent cookie with a new expiry. The `ip_changed` context field indicates whether roaming claims rotated; in that case, `ev_session_created` also records the replacement. |
 | `ev_session_used` | With debug enabled, remembered credentials lead to a successful sign-in, or a full mailbox page load (including a browser reload) validates a persistent token for the signed-in user. |
 | `ev_session_expired` | An authenticated, correctly scoped token fails its expiration check. |
-| `ev_session_rejected` | The expired token is rejected for sign-in. This is recorded alongside `ev_session_expired`. |
+| `ev_session_rejected` | A remembered token is rejected for sign-in: alongside `ev_session_expired` when expired, with context `imap host not allowed` if its IMAP host does not match configured `imap_host`, or with context `imap credentials rejected` when IMAP authentication fails. |
 | `ev_session_error` | A persistent login operation fails and the username is known. |
 | `ev_session_destroy` | Explicit logout schedules removal of an existing persistent cookie. This does not revoke copies of the token. |
 

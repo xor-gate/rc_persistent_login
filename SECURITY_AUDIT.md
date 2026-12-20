@@ -29,7 +29,7 @@ JWT. Finding statuses below include subsequent fixes.
 | PL-06 | Medium | No server-side revocation of individual tokens | Accepted |
 | PL-07 | Medium | Stale cookie is not removed after a failed IMAP login | Fixed |
 | PL-08 | Low | Cookie not bound to host (`__Host-` prefix), cookie tossing / login CSRF | Fixed |
-| PL-09 | Low | IMAP `host` from cookie not checked against configured hosts | Open |
+| PL-09 | Low | IMAP `host` from cookie not checked against configured hosts | Fixed |
 | PL-10 | Low | Cookie removal silently skipped when headers are already sent | Fixed |
 | PL-11 | Low | Username written to error log | Fixed |
 | PL-12 | Low | IPv4-only IP range check fails open on malformed input | Fixed (option removed) |
@@ -172,8 +172,9 @@ Previously, an otherwise valid cookie survived a failed IMAP login. Later
 requests could retry the stale credentials automatically and trigger lockouts.
 
 **Fix:** the `login_failed` hook expires the persistent cookie if the plugin
-supplied the login credentials from that cookie. Failed form logins do not
-trigger this cleanup.
+supplied the login credentials from that cookie, and emits `ev_session_rejected`
+with context `imap credentials rejected`. Failed form logins do not trigger
+this cleanup.
 
 ## PL-08: Cookie not host-bound / cookie tossing (Low, Fixed)
 
@@ -187,14 +188,20 @@ cookie is `__Host-plogin` by default. The login cookie always uses
 Roundcube's `SameSite` policy. Legacy unprefixed cookies are ignored. Configure
 Roundcube's `force_https` to redirect HTTP requests.
 
-## PL-09: IMAP host from cookie not validated (Low, Open)
+## PL-09: IMAP host from cookie not validated (Low, Fixed)
 
-`authenticate()` passes the `host` claim to Roundcube unchanged. Since PL-01 is
-fixed, the claim can't be altered without the key. The fallback path in
-`set_persistent_cookie()` builds the host from session data and logs a warning.
+Previously, `authenticate()` passed the `host` claim to Roundcube unchanged.
+Since PL-01 is fixed, the claim couldn't be altered without the key, and the
+fallback path in `set_persistent_cookie()` builds the host from session data
+and logs a warning.
 
-**Recommendation:** before using the token, check `host` against the
-configured `imap_host` list, as the login form does.
+**Fix:** `authenticate()` and `renew_persistent_cookie()` now normalize the
+cookie's `host` claim using `rcube_utils::parse_host()` and
+`rcube_utils::parse_host_uri()` and verify it against Roundcube's configured
+`imap_host` (falling back to legacy `default_host` only when `imap_host` is
+unset; blank values preserve Roundcube's free-host mode). Tokens with
+disallowed or unparseable IMAP hosts are rejected during sign-in, clearing the
+cookie and emitting `ev_session_rejected` with context `imap host not allowed`.
 
 ## PL-10: Cookie removal silently skipped when headers are sent (Low, Fixed)
 
