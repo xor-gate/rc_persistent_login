@@ -1,30 +1,30 @@
 # Information for `github.com/xor-gate/rc_persistent_login` PHP Roundcube plugin for AI Agents
 
 This project contains a Roundcube webmail PHP plugin to support persistent login functionality.
-It is written in the PHP programming language. It uses an encrypted 
-Json Web Tokens (JWT) security protocol as a cookie for refreshing automatically the session.
-Without the use of a database. Only with a single secret in the configuration file.
+It is written in the PHP programming language. It stores an encrypted
+JSON Web Token (JWT) in a cookie to sign the user in again automatically,
+without a database and with only a single secret in the configuration file.
 
 The project is a git fork of github.com/mfreiholz/persistent_login@v5.2.0 (renamed to the `rc_persistent_login` plugin, config prefix `plogin_`) but database
-access has been removed and JWT mechanism has been replaced by the original implementation.
+access has been removed and the original cookie mechanism has been replaced by an encrypted JWT.
 
-Optionally the JWT can contain the current IP address for extra enhanced security. This will
-not work when roaming using cellular networking.
+The JWT expires at an absolute time: the UUIDv7 `client_id` creation time plus
+`plogin_expire_time_min`. Refreshes (after `plogin_refresh_time_min`) and roaming never extend it.
 
-Roaming (switching from IP and network, e.g 5G, WiFi, Ethernet) is supported through adding the following JWT claims:
+Roaming (switching IP address and network, e.g. 5G, WiFi, Ethernet) is supported through the following JWT claims:
 - `roam_ipcurrent`: Internet Protocol (IP) current session address (loaded via `REMOTE_ADDR`)
 - `roam_ipprevious`: Internet Protocol (IP) previous session address
 - `roam_ua_hash`: Browser User Agent SHA256 hash
-- `roam_rtok`: Roaming session refresh token (32byte crypto random data encoded as hex string)
+- `roam_rtok`: Roaming session refresh token (32 bytes of cryptographically random data encoded as a hex string)
 
-No-server state of roaming session refreshing: This allows replay attacks. The session is only
-refreshed when the IP address rotates.
+There is no server-side state for roaming, which allows replay attacks. The roaming refresh
+token is only rotated when the IP address changes.
 
-The JWT based HTTP session cookie is encrypted (using JWT algorithm ID `A256GCM`) to prevent token information disclosure (see TODO).
+The JWT-based HTTP session cookie is encrypted (JWE `dir` with `A256GCM`) to prevent token information disclosure.
 
-# Development 
+# Development
 
-See `Makefile` for the available development and continuous integration targets to run the unit-tests, code coverage.
+See `Makefile` for the available development and continuous integration targets to run the unit-tests, and code coverage. Run `make check` to verify changes.
 
 # Testing
 

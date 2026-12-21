@@ -1,9 +1,11 @@
 # Security audit: rc_persistent_login
 
-This is a historical audit. The current plugin requires `plogin_secret` and no
-longer falls back to Roundcube's `des_key`; see the current configuration guide.
+This is a historical audit; finding statuses include subsequent fixes. The
+current plugin requires `plogin_secret` (at least 32 bytes) and no longer falls
+back to Roundcube's `des_key`; see the
+[configuration reference](./docs/design-details.md#configuration).
 
-Information of the preformed security audit:
+Information about the performed security audit:
 
 | | |
 |---|---|
@@ -15,7 +17,7 @@ Information of the preformed security audit:
 Status legend: **Fixed** = resolved by this change, **Open** = still present, **Accepted** = inherent to the design, documented.
 
 The database mode was removed and the cookie format replaced with an encrypted
-JWT. Finding statuses below include subsequent fixes.
+JWT.
 
 ## Summary
 
@@ -59,9 +61,9 @@ default `DES-EDE3-CBC`) and has **no integrity protection (MAC)**:
   unsigned JWS (`alg: none`), extra header members (`crit`, `zip`, ...) and a
   non-empty encrypted-key part (OWASP: "None hashing algorithm").
 - The key is derived with HKDF-SHA256 (with a purpose-specific `info`) from
-  `plogin_secret`, falling back to `des_key`. Secrets shorter than 24 bytes and
-  Roundcube's well-known default `des_key` are refused, and the plugin disables
-  itself.
+  `plogin_secret`. At the time of the audit it fell back to `des_key` and
+  refused secrets shorter than 24 bytes; it now requires `plogin_secret` of at
+  least 32 bytes and the plugin disables itself otherwise.
 - `kid` (key fingerprint) is checked in constant time.
 - Strict BASE64URL decoding, 5-part structure, and a 4096-byte size limit.
 - JSON must be an object with nesting depth ≤ 4.
@@ -98,8 +100,8 @@ the JWE.
 
 - Anyone holding the cookie (XSS is mitigated by `HttpOnly`; malware, a shared
   computer, or backups are not) has account access until `exp`.
-- Anyone who also has the secret(s) can recover the plaintext password.
-  If `plogin_secret` is unset, a single key (`des_key`) protects both layers.
+- Anyone who also has both `plogin_secret` and `des_key` can recover the
+  plaintext password.
 
 **Recommendation:** set a dedicated `plogin_secret` (32+ random bytes), keep
 `plogin_expire_time_min` short, enforce HTTPS (`force_https`), and keep the
@@ -142,14 +144,14 @@ cookie in the browser.
 
 Without server-side state, a token stays valid until `exp`:
 
-- Logout only deletes the cookie client-side (`logout_after`, rc_persistent_login.php:189).
+- Logout only deletes the cookie client-side (`logout_after()` in `rc_persistent_login.php`).
 - A copied token stays usable after logout.
 - `jti` is not tracked, so replay within the lifetime is possible.
 - Roaming rotation does not change this: `roam_rtok` is not tracked either.
 
 Mitigations: a password change makes the stored password stop working at
-IMAP. Rotating `plogin_secret` (or `des_key`) revokes all tokens. Both are
-documented in README.md.
+IMAP. Rotating `plogin_secret` revokes all tokens. Both are documented in
+[docs/design-details.md](./docs/design-details.md#secret-and-revoke-issued-tokens).
 
 **Recommendation (optional):** a small deny-list of `jti` values or a per-user
 "tokens valid after" timestamp in Roundcube user preferences (no extra table)
@@ -209,7 +211,7 @@ cookie's `host` claim using `rcube_utils::parse_host()` and
 `rcube_utils::parse_host_uri()` and verify it against Roundcube's configured
 `imap_host` (falling back to legacy `default_host` only when `imap_host` is
 unset; blank values preserve Roundcube's free-host mode). Tokens with
-disallowed or unparseable IMAP hosts are rejected during sign-in, clearing the
+disallowed or unparsable IMAP hosts are rejected during sign-in, clearing the
 cookie and emitting `ev_session_rejected` with context `imap host not allowed`.
 
 ## PL-10: Cookie removal silently skipped when headers are sent (Low, Fixed)
@@ -262,7 +264,7 @@ pattern entirely.
 | Token revocation | No per-token revocation (PL-06); global via secret rotation |
 | Token information disclosure | Claims encrypted (JWE) |
 | Token storage on client | `HttpOnly`, `Secure` (HTTPS), `SameSite` per Roundcube config |
-| Weak secret | < 24 bytes or Roundcube's default `des_key` refused; 32+ bytes recommended |
+| Weak secret | `plogin_secret` is required; secrets shorter than 32 bytes disable the plugin |
 | Expiry / `nbf` / `iat` / `iss` / `aud` | All required and validated |
 
 ## Testing
@@ -279,9 +281,15 @@ make test
 - algorithm confusion, unsigned JWS, and malformed or oversized tokens
 - time-claim validation, missing or mistyped claims, and weak secrets
 
+`tests/PersistentLoginSessionTest.php` covers:
+
+- absolute expiry from the UUIDv7 `client_id`, which reissuing never extends
+- rejection of invalid, future or expired client IDs
+
 `tests/PersistentLoginPluginTest.php` covers:
 
 - hook registration and required secret validation
 - cookie issuance, refresh and logout
+- refresh and expiry configuration, including fallbacks and debug mode
 - rejection of legacy, expired, foreign-key and malformed cookies
-- startup redirect behaviour, with no database access
+- startup redirect behavior, with no database access

@@ -1,56 +1,20 @@
-# Roundcube Webmail Secure Persistent Login Plugin (`xor-gate/rc_persistent_login`)
+# Design details: `rc_persistent_login`
 
-Provides a secure and database-less "Keep me logged in" aka "Remember Me" functionality for
-selfhost [Roundcube Webmail][roundcube] instances.
-
-![Login with Larry Skin](docs/login_elastic.png)
-
-> [!TIP]
-> This project is a hard-fork of the unmaintained [github.com/mfreiholz/persistent_login](https://github.com/mfreiholz/persistent_login)
-> it has the database requirement stripped. And the security mechanism is improved to use JWT
-> (JSON Web Tokens) mechanism.
->
-> See requirements in the PHP [`composer.json`](composer.json) file.
-
-## Installation
-
-### Composer (recommended)
-
-From the Roundcube root directory:
-
-```sh
-composer require xor-gate/rc_persistent_login
-```
-
-[`roundcube/plugin-installer`](https://packagist.org/packages/roundcube/plugin-installer)
-installs the package into `<roundcube>/plugins/rc_persistent_login/`.
-
-### Manual
-
-Download `rc_persistent_login-vX.Y.Z.zip` from the [GitHub releases][github-release]
-and extract it into `<roundcube>/plugins/`. The archive already contains the
-`rc_persistent_login/` directory.
-
-### Enable the plugin
-
-Add the plugin to the active plugins array in `<roundcube>/config/config.inc.php`:
-
-```php
-$config['plugins'] = array('rc_persistent_login');
-```
-
-Persistent login requires HTTPS. Enable Roundcube's `force_https` to redirect
-HTTP requests, and configure Roundcube to recognize HTTPS if it terminates at
-a trusted reverse proxy. No database is required.
+This document describes how the plugin works, its configuration, the audit
+log, upgrading, development and releasing. See the [README](../README.md) for
+an overview and installation instructions.
 
 ## How it works
 
 When the user ticks "Keep me logged in", the plugin stores an encrypted and
 authenticated JSON Web Token (JWE compact serialization, `alg: dir`,
 `enc: A256GCM`) in a cookie. The token contains the username, the IMAP host and
-the password (still additionally encrypted with Roundcube's `des_key`), and
-standard `iss`, `aud`, `iat`, `nbf`, `exp` and `jti` claims. On the next visit
-the token is decrypted, validated and used to log the user in again.
+the password (still additionally encrypted with Roundcube's `des_key`), the
+UUIDv7 `client_id`, the roaming claims (`roam_ipcurrent`, `roam_ipprevious`,
+`roam_ua_hash`, `roam_rtok`) and the standard `iss`, `aud`, `iat`, `nbf`, `exp`
+and `jti` claims. On the next visit the token is decrypted, validated and used
+to log the user in again. Persistent login requires HTTPS; no database is
+required.
 
 ### Session timeout, absolute expiry and token refresh
 
@@ -229,7 +193,7 @@ does not require debug mode; the existing rules for which events are logged
 still apply. Older log records with a 32-character hex `client_id` remain
 readable.
 
-The ID stays the same through remembered sign-ins, renewals, and IP changes.
+The ID stays the same through remembered sign-ins, refreshes, and IP changes.
 Separate browser sessions get different IDs, even with the same username and
 User-Agent. Logging out, clearing the cookie, or letting it expire means the
 next opt-in gets a new ID. An older valid copy of the cookie still carries the
@@ -247,11 +211,11 @@ audit log, and **Client created** shows when it was created (from the UUIDv7
 timestamp, with day and month names in the user's Roundcube language via
 PHP's `intl` extension; English when `intl` is unavailable), even when audit
 logging is off. **Renewed** and **Expires** show the current token's `iat`
-and `exp` in the same localized date and time format. The section is unavailable and does not decrypt the cookie
-when debug mode is off. It requires a valid, unexpired remembered
-cookie for the signed-in account and IMAP server. If there is no usable ID, the
-section says it is unavailable. Viewing the section
-does not renew the cookie or write an audit event.
+and `exp` in the same localized date and time format. The section is
+unavailable and does not decrypt the cookie when debug mode is off. It requires
+a valid, unexpired remembered cookie for the signed-in account and IMAP server.
+If there is no usable ID, the section says it is unavailable. Viewing the
+section does not renew the cookie or write an audit event.
 
 When a validated token is used from a different IP address, an additional
 `ev_session_used` event has the context `ip address changed` (with debug
@@ -259,9 +223,9 @@ enabled). The plugin replaces the old cookie with one containing updated
 roaming claims. During mailbox checks the replacement retains the original
 token's credentials and expiry.
 
-Remembered sign-ins still reissue the cookie, keeping its absolute expiry. Debug checks on active mailbox
-page loads replace the cookie only when its IP has changed; they do not change
-the Roundcube session. Background requests such as keep-alives are not checked.
+Remembered sign-ins still reissue the cookie, keeping its absolute expiry.
+Debug checks on active mailbox page loads replace the cookie only when its IP
+has changed; they do not change the Roundcube session. Background requests such as keep-alives are not checked.
 Replacing the cookie does not revoke copies of the old token.
 
 If `ev_session_used` is missing, verify that `plogin_debug_enable` is the PHP
@@ -317,6 +281,7 @@ Version 6 is a breaking release:
    |---------|---------|
    | `ifpl_login_expire` (seconds) | `plogin_expire_time_min` (**minutes**, divide the old value by 60; now an absolute lifetime, not sliding) |
    | `ifpl_cookie_name` | `plogin_cookie_name` (the `__Host-` prefix is always added, e.g. `_pt` becomes `__Host-_pt`) |
+   | (new) | `plogin_refresh_time_min` (minutes, default 1440) |
    | (new) | `plogin_secret`, required and at least 32 bytes |
    | `ifpl_use_auth_tokens`, `db_table_auth_tokens` | removed (no database) |
 
@@ -410,30 +375,5 @@ PACKAGIST_USERNAME=<user> PACKAGIST_API_TOKEN=<token> make packagist-update
 
 ## Security
 
-See [SECURITY_AUDIT.md](SECURITY_AUDIT.md) for the security review.
-
-## Docs
-
-- <https://auth0.com/resources/ebooks/jwt-handbook>
-
-# License
-
-This project is licensed under the GNU General Public License, version 3 or
-later (`GPL-3.0-or-later`). See [LICENSE.md](LICENSE.md).
-
-# TODO and Considerations
-
-- Web application firewall (WAF)
-- Session refreshing using a refresh token, expire after N time in minutes (e.g 1440 for one day)
-- Audit logging to plain textfile
-- Locking JWT to current IP address (need to keep in mind HTTP proxied X-Forwarded-For IP)
-- Roaming (5G) IP rotation refreshing of JWT using a refresh token
- - `ip_old`, `ip_new`: supporting IP rotation between networking switching (e.g WiFi or Ethernet from Cellular 5G)
- - `user_agent_sha256`: crypto hash of the whole 100-250+ bytes of user agent to save cookie data size
- - `session_id`: extra strong server side check if this is a valid session (optional)
- - `refresh_token`: token to refresh the session
-- Audit log webgui with button when username == is_admin via `plogin_admin_userlist` where usename is full valid email address
-- Audit log webhook (e.g to have another plugin to send email on rejected/expired)
-
-[roundcube]: http://roundcube.net/
-[github-release]: https://github.com/xor-gate/rc_persistent_login/releases
+See [SECURITY_AUDIT.md](../SECURITY_AUDIT.md) for the security review and
+[TODO and considerations](./todo-and-considerations.md) for open items.
