@@ -2,9 +2,9 @@
 
 Roundcube webmail secure and database-stateless persistent login plugin
 
-Copyright (C) 2026  Jerry Jacobs <https://xor-gate.org> (since v6.0.0)
+Copyright (C) 2026-2027  Jerry Jacobs <https://xor-gate.org> (since v6.0.0)
 
-Copyright (C) 2022  Manuel Freiholz <https://mfreiholz.de> (until v5.3.0)
+Copyright (C) 2012-2022  Manuel Freiholz <https://mfreiholz.de> (until v5.3.0)
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
