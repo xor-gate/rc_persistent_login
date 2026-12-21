@@ -52,65 +52,69 @@ the password (still additionally encrypted with Roundcube's `des_key`), and
 standard `iss`, `aud`, `iat`, `nbf`, `exp` and `jti` claims. On the next visit
 the token is decrypted, validated and used to log the user in again.
 
-### Session timeout and sliding expiry
+### Session timeout, absolute expiry and token refresh
 
 Roundcube's `session_lifetime` controls its own web session, independently of
 the persistent cookie. If Roundcube rejects a stale web session during a normal
 GET, the plugin redirects to sign-in and tries the remembered cookie. Background
 requests use Roundcube's normal session-expired handling.
 
-`plogin_expire_time_min` sets both the browser cookie's expiry and the
-encrypted token's `exp` claim at issuance (three days by default). A successful
-remembered sign-in issues a replacement and starts a fresh lifetime. An
-authenticated keep-alive or mailbox refresh can also renew the cookie once the
-token is 24 hours old or halfway through its lifetime, whichever comes first.
-Sliding renewal requires an unexpired token for the same account and IMAP
-endpoint. It happens only when an eligible request reaches Roundcube before
-expiry; the plugin does not schedule requests or create a cookie for users who
-did not opt in. Roundcube's `refresh_interval` is the browser's mailbox
-refresh interval in seconds, not the plugin's lifetime or renewal threshold.
-When `plogin_debug_enable` is `true`, renewal eligibility starts after one
-minute or half the token's lifetime, whichever comes first. Debug mode does
-not shorten the lifetime or change how often the browser sends requests.
-
-`plogin_max_lifetime_days` sets an absolute maximum age (30 days by default),
-independent of the sliding expiry. The UUIDv7 `client_id` is created when the
+**There is no sliding expiry.** The UUIDv7 `client_id` is created when the
 persistent login is first issued; its embedded creation timestamp is the
-authentication-time baseline. Remembered sign-ins, scheduled renewals, and IP
-changes preserve that ID. A new token's expiry is capped at the earlier of its
-sliding expiry and the absolute deadline, and every token use checks the
-absolute deadline. The absolute limit is strict and does not use JWT's 60-second
-clock-skew leeway.
+authentication-time baseline. `plogin_expire_time_min` (30 days by default)
+is added to that timestamp to give one fixed, absolute expiry. It is written as
+both the encrypted token's `exp` claim and the browser cookie's expiry.
+Remembered sign-ins, token refreshes and IP changes preserve the `client_id`,
+so they can never move `exp` later. A sliding expiry was removed because it
+let anyone holding a copy of the cookie keep it alive indefinitely by
+refreshing it. Every token use checks the absolute deadline strictly, without
+JWT's 60-second clock-skew leeway.
+
+`plogin_refresh_time_min` (24 hours by default) only controls how often a token
+is reissued. An authenticated keep-alive or mailbox refresh issues a fresh token
+once the current token's `iat` (issue time) is at least that old. The fresh
+token gets a new `iat`, `jti` and encryption, and keeps the same `exp`. The
+`client_id` timestamp records when the persistent login was created; `iat`
+records when the current token was issued and is used only for this check.
+Refresh requires an unexpired token for the same account and IMAP endpoint. It
+happens only when an eligible request reaches Roundcube; the plugin does not
+schedule requests or create a cookie for users who did not opt in. Roundcube's
+`refresh_interval` is the browser's mailbox refresh interval in seconds, not
+the plugin's lifetime or refresh time.
+
+`plogin_refresh_time_min` must be less than `plogin_expire_time_min`;
+otherwise the token would expire before it could be reissued. In that case an
+error is logged and both fall back to their defaults (1440 and 43200 minutes).
+
+When `plogin_debug_enable` is `true`, `plogin_refresh_time_min` is forced to
+1 minute, ignoring its configured value. `plogin_expire_time_min` is not
+changed. Debug mode does not change how often the browser sends requests.
+
+**No inactivity timeout.** Because the server keeps no state, an unused cookie
+stays valid until its absolute expiry. A copied cookie presented with a
+matching User-Agent remains usable for that whole period (see PL-03 and PL-06
+in the [security audit](../SECURITY_AUDIT.md)). Keep `plogin_expire_time_min`
+short where this matters.
 
 Tokens without a valid UUIDv7 `client_id`, including older tokens that lack
 one, cannot establish a trustworthy baseline and are rejected. The user must
 sign in manually and opt in again to issue a new persistent login. Once the
 absolute deadline is reached, remembered sign-in clears the cookie; background
-requests do not renew it.
+requests do not refresh it.
 
 **At expiry, the browser normally discards the cookie and stops sending it.**
 Roundcube's current web session is unaffected. If that session later expires
 too, the user must sign in manually and select "Keep me logged in" again to
-get a new persistent cookie. The plugin cannot renew a missing cookie or log
-its browser-side expiry, because no token arrives.
-
-If a client still sends the cookie, the plugin checks the token on the server.
-Background renewal never extends it at or after `exp`. Remembered sign-in
-allows up to 60 seconds of clock skew when validating the token; once the
-token fails that expiry check during sign-in, the plugin clears the cookie
-and lets Roundcube handle normal sign-in.
-
-For example, a two-minute cookie is eligible for sliding renewal from 60
-seconds after issuance until just before 120 seconds. A tab that is closed
-or suspended, or a refresh interval that misses that window, can leave the
-cookie to expire even if the Roundcube session is still active.
+get a new persistent cookie. The plugin cannot log a browser-side expiry,
+because no token arrives.
 
 ### Roaming between networks
 
 Remembered logins support switching networks by default. If the User-Agent is
 unchanged, a successful remembered login from a different IP moves the old IP
 into the previous-IP field and generates a new roaming refresh token. On the
-same IP, the roaming fields stay unchanged while the cookie expiry is renewed.
+same IP, the roaming fields stay unchanged while a fresh token with the same
+absolute expiry is issued.
 A changed or missing User-Agent, or a missing or invalid IP, requires a normal
 login. This does not change how Roundcube handles already-active sessions.
 
@@ -131,12 +135,12 @@ the keys in Roundcube's main `config/config.inc.php`.
 | Key | Default | Unit | Description |
 |-----|---------|------|-------------|
 | `session_lifetime` | 10 | minutes | Roundcube's own web session lifetime. It does not need to match `plogin_expire_time_min`. |
-| `plogin_expire_time_min` | `4320` (3 days) | minutes | Sliding lifetime of the persistent login cookie and token, separate from Roundcube's `session_lifetime`. Must be a positive integer; invalid values fall back to the default and an error is logged. |
-| `plogin_max_lifetime_days` | `30` | days | Absolute maximum age from the UUIDv7 `client_id` timestamp. Must be between 1 and 36500; invalid values fall back to the default and an error is logged. |
+| `plogin_refresh_time_min` | `1440` (24 hours) | minutes | Minimum age of the current token (`iat`) before an authenticated keep-alive or mailbox refresh reissues it. Reissuing never extends the expiry. Must be a positive integer; invalid values fall back to the default and an error is logged. Must be less than `plogin_expire_time_min`, otherwise both fall back to their defaults and an error is logged. Forced to 1 in debug mode. |
+| `plogin_expire_time_min` | `43200` (30 days) | minutes | Absolute lifetime of the persistent login from the UUIDv7 `client_id` timestamp, used as the token `exp` and cookie expiry. Not sliding; no inactivity timeout. Must be between 1 and 52560000 (100 years); invalid values fall back to the default and an error is logged. Must be greater than `plogin_refresh_time_min`, otherwise both fall back to their defaults and an error is logged. Not changed by debug mode. |
 | `plogin_cookie_name` | `'plogin'` | | Optional. The plugin always adds the `__Host-` prefix, so the browser cookie is `__Host-<name>` (`__Host-plogin` by default); a configured `__Host-` prefix is stripped first. The name must be nonempty, use only letters, digits, dots, underscores or hyphens and not start with `__`. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Required secret the token encryption key is derived from; at least 32 bytes. See [Secret](#secret-and-revoke-issued-tokens). |
 | `plogin_audit_log` | `''` | | Optional local JSON Lines file path and/or HTTPS webhook URL (string or list array; HTTP is allowed only in debug mode). See [Audit log](#audit-log). |
-| `plogin_debug_enable` | `false` | | Set to `true` to enable the Persistent Login preferences section, cap the renewal threshold at one minute, and include `ev_session_used` and `ev_session_renewed` when an audit destination is configured. |
+| `plogin_debug_enable` | `false` | | Set to `true` to enable the Persistent Login preferences section, override `plogin_refresh_time_min` to 1 minute (ignoring its configured value; the expire time is unchanged), and include `ev_session_used` and `ev_session_renewed` when an audit destination is configured. |
 
 The persistent login cookie is always `Secure` and `HttpOnly`,
 with `Path=/`, no `Domain`, and Roundcube's session `SameSite` policy. This also
@@ -204,7 +208,7 @@ without changing login behavior or blocking other configured destinations.
 | Event ID | Recorded when |
 |----------|---------------|
 | `ev_session_created` | An opt-in login schedules a new persistent cookie without using a valid remembered session, including after an expired token is rejected, or a roaming cookie replacement is scheduled. The top-level `expires_at` field gives the cookie and token expiry in Unix seconds, not the Roundcube web session expiry. |
-| `ev_session_renewed` | With debug enabled, an authenticated keep-alive or refresh successfully schedules a persistent cookie with a new expiry. The `ip_changed` context field indicates whether roaming claims rotated; in that case, `ev_session_created` also records the replacement. |
+| `ev_session_renewed` | With debug enabled, an authenticated keep-alive or refresh successfully reissues the persistent cookie after `plogin_refresh_time_min`; the absolute expiry is unchanged. The `ip_changed` context field indicates whether roaming claims rotated; in that case, `ev_session_created` also records the replacement. |
 | `ev_session_used` | With debug enabled, remembered credentials lead to a successful sign-in, or a full mailbox page load (including a browser reload) validates a persistent token for the signed-in user. |
 | `ev_session_expired` | An authenticated, correctly scoped token fails its expiration check. |
 | `ev_session_rejected` | A remembered token is rejected for sign-in: alongside `ev_session_expired` when expired, with context `imap host not allowed` if its IMAP host does not match configured `imap_host`, or with context `imap credentials rejected` when IMAP authentication fails. |
@@ -242,7 +246,8 @@ Persistent Login**. This read-only section shows the same `client_id` as the
 audit log, and **Client created** shows when it was created (from the UUIDv7
 timestamp, with day and month names in the user's Roundcube language via
 PHP's `intl` extension; English when `intl` is unavailable), even when audit
-logging is off. The section is unavailable and does not decrypt the cookie
+logging is off. **Renewed** and **Expires** show the current token's `iat`
+and `exp` in the same localized date and time format. The section is unavailable and does not decrypt the cookie
 when debug mode is off. It requires a valid, unexpired remembered
 cookie for the signed-in account and IMAP server. If there is no usable ID, the
 section says it is unavailable. Viewing the section
@@ -254,7 +259,7 @@ enabled). The plugin replaces the old cookie with one containing updated
 roaming claims. During mailbox checks the replacement retains the original
 token's credentials and expiry.
 
-Remembered sign-ins still renew the cookie. Debug checks on active mailbox
+Remembered sign-ins still reissue the cookie, keeping its absolute expiry. Debug checks on active mailbox
 page loads replace the cookie only when its IP has changed; they do not change
 the Roundcube session. Background requests such as keep-alives are not checked.
 Replacing the cookie does not revoke copies of the old token.
@@ -310,7 +315,7 @@ Version 6 is a breaking release:
 
    | Old key | New key |
    |---------|---------|
-   | `ifpl_login_expire` (seconds) | `plogin_expire_time_min` (**minutes**, divide the old value by 60) |
+   | `ifpl_login_expire` (seconds) | `plogin_expire_time_min` (**minutes**, divide the old value by 60; now an absolute lifetime, not sliding) |
    | `ifpl_cookie_name` | `plogin_cookie_name` (the `__Host-` prefix is always added, e.g. `_pt` becomes `__Host-_pt`) |
    | (new) | `plogin_secret`, required and at least 32 bytes |
    | `ifpl_use_auth_tokens`, `db_table_auth_tokens` | removed (no database) |

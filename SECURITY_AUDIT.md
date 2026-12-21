@@ -124,11 +124,19 @@ preserved through remembered sign-ins, renewals, and IP changes.
 
 **Fix:** every token use requires a valid UUIDv7 `client_id` and rejects a
 client ID whose creation time is in the future or at least
-`plogin_max_lifetime_days` old. The default absolute lifetime is 30 days. New
-and renewed token expiries are capped at the earlier of the sliding expiry and
-the absolute deadline. Missing or invalid IDs are rejected rather than being
-replaced during refresh, so older cookies without a UUIDv7 timestamp require a
-manual sign-in and opt-in again. No additional `auth_time` claim is needed.
+`plogin_expire_time_min` old (30 days by default). Sliding expiry was removed:
+the token `exp` and cookie expiry are always the `client_id` creation time plus
+`plogin_expire_time_min`, and remembered sign-ins, refreshes and IP changes
+never extend them. `plogin_refresh_time_min` (24 hours by default) only
+controls when a fresh token is reissued, based on its `iat`. Missing or invalid
+IDs are rejected rather than being replaced during refresh, so older cookies
+without a UUIDv7 timestamp require a manual sign-in and opt-in again. No
+additional `auth_time` claim is needed.
+
+**Accepted:** there is no inactivity (idle) timeout. The server keeps no state,
+so an unused or copied cookie stays valid until its absolute expiry (see PL-03
+and PL-06). Mitigation: keep `plogin_expire_time_min` short; logout clears the
+cookie in the browser.
 
 ## PL-06: No server-side revocation (Medium, Accepted)
 
@@ -160,7 +168,8 @@ This does not supersede findings outside the roaming flow.
 | Client address trust | Roaming validates and normalizes both IPv4 and IPv6 and reads only `REMOTE_ADDR`. A proxy must set it using trusted client-address handling. |
 | Token generation and disclosure | Each rotation generates 32 random bytes with PHP's `random_bytes`. Current and previous IPs, the User-Agent hash, and the refresh token are stored inside the authenticated encrypted cookie. Roaming rejection logs report only the reason, not those values or the login credentials. |
 | Browser binding and replay (Accepted) | The User-Agent is not a secret or proof of possession. The previous IP is informational and does not restrict which new IPs are accepted. The server stores no latest refresh token, so a valid copy with a matching User-Agent can still be used after rotation or logout; PL-03 and PL-06 still apply. |
-| Lifetime (Fixed; PL-05) | The UUIDv7 `client_id` timestamp is preserved across remembered sign-ins, renewal and roaming. `plogin_max_lifetime_days` caps both token use and renewed expiry; missing or invalid UUIDv7 IDs are rejected. |
+| Lifetime (Fixed; PL-05) | The UUIDv7 `client_id` timestamp is preserved across remembered sign-ins, refresh and roaming. `exp` is always that timestamp plus `plogin_expire_time_min` and is never extended; missing or invalid UUIDv7 IDs are rejected. |
+| Inactivity timeout (Accepted) | None. An unused or copied cookie stays valid until the absolute expiry; keep `plogin_expire_time_min` short. |
 
 Mitigations remain HTTPS, a dedicated random encryption secret, and a short
 persistent-cookie lifetime. Single-use rotation or individual revocation would

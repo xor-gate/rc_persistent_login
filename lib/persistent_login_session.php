@@ -14,16 +14,16 @@ class persistent_login_session_roaming_exception extends persistent_login_roamin
 
 class persistent_login_session
 {
-	public const DEFAULT_MAX_LIFETIME_DAYS = 30;
-	public const MAX_LIFETIME_DAYS = 36500;
+	public const DEFAULT_EXPIRE_TIME_MIN = 30 * 24 * 60; // 30 days in minutes
+	public const MAX_EXPIRE_TIME_MIN = 365 * 24 * 60; // One year in minutes
 
 	public function __construct(
 		private persistent_login_jwt $jwt,
-		private int $max_lifetime_days = self::DEFAULT_MAX_LIFETIME_DAYS
+		private int $expire_time_min = self::DEFAULT_EXPIRE_TIME_MIN
 	)
 	{
-		if ($this->max_lifetime_days < 1 || $this->max_lifetime_days > self::MAX_LIFETIME_DAYS) {
-			throw new InvalidArgumentException('maximum lifetime must be between 1 and ' . self::MAX_LIFETIME_DAYS . ' days');
+		if ($this->expire_time_min < 1 || $this->expire_time_min > self::MAX_EXPIRE_TIME_MIN) {
+			throw new InvalidArgumentException('expire time must be between 1 and ' . self::MAX_EXPIRE_TIME_MIN . ' minutes');
 		}
 	}
 
@@ -78,14 +78,14 @@ class persistent_login_session
 		if ($created_at === null) {
 			throw new InvalidArgumentException('client ID must be a valid UUIDv7');
 		}
-		return $created_at->modify('+' . $this->max_lifetime_days . ' days');
+		return $created_at->modify('+' . $this->expire_time_min . ' minutes');
 	}
 
+	/** The "exp" claim is always the absolute expiration of the client ID; reissuing never extends it. */
 	public function issue(
 		string $user,
 		string $host,
 		string $encrypted_password,
-		int $expires,
 		mixed $ip,
 		mixed $user_agent,
 		?array $roaming = null,
@@ -96,7 +96,10 @@ class persistent_login_session
 		if ($client_id_value === null) {
 			throw new InvalidArgumentException('client ID must be a valid UUIDv7');
 		}
-		$expires = min($expires, $this->absolute_expiration($client_id)->getTimestamp());
+		$expires = $this->absolute_expiration($client_id)->getTimestamp();
+		if ($expires <= time()) {
+			throw new persistent_login_jwt_exception('absolute token lifetime exceeded');
+		}
 
 		return $this->jwt->encode(array(
 			'sub' => $user,

@@ -27,14 +27,16 @@ class rc_persistent_login extends rcube_plugin
 	// name of the persistent authentication token cookie.
 	private $cookie_name;
 
-	// default expire time of cookie/token (in minutes; 3 days).
-	const DEFAULT_EXPIRE_TIME_MIN = 4320;
-	const DEFAULT_MAX_LIFETIME_DAYS = persistent_login_session::DEFAULT_MAX_LIFETIME_DAYS;
-	const MAX_LIFETIME_DAYS = persistent_login_session::MAX_LIFETIME_DAYS;
+	// minimum token age (in minutes; 24 hours) before a keep-alive or refresh reissues it.
+	const DEFAULT_REFRESH_TIME_MIN = 1440;
+	// absolute lifetime (in minutes; 30 days) from the UUIDv7 client ID creation time.
+	const DEFAULT_EXPIRE_TIME_MIN = persistent_login_session::DEFAULT_EXPIRE_TIME_MIN;
+	const MAX_EXPIRE_TIME_MIN = persistent_login_session::MAX_EXPIRE_TIME_MIN;
+	// debug mode overrides the configured refresh time.
+	const DEBUG_REFRESH_TIME_MIN = 1;
 
-	// expire time of cookie/token (in minutes).
-	private $expire_time_min;
-	private int $max_lifetime_days;
+	private int $refresh_time_min;
+	private int $expire_time_min;
 
 	private persistent_login_session $session;
 	private ?persistent_login_audit $audit = null;
@@ -70,23 +72,22 @@ class rc_persistent_login extends rcube_plugin
 		}
 
 		// load plugin configuration.
-		$expire_time_min = $rcmail->config->get('plogin_expire_time_min', self::DEFAULT_EXPIRE_TIME_MIN);
-		$this->expire_time_min = filter_var($expire_time_min, FILTER_VALIDATE_INT, array('options' => array('min_range' => 1)));
-		if ($this->expire_time_min === false) {
-			error_log('rc_persistent_login: invalid "plogin_expire_time_min", using default of ' . self::DEFAULT_EXPIRE_TIME_MIN . ' minutes');
+		$this->debug_enabled = $rcmail->config->get('plogin_debug_enable', false) === true;
+		$this->refresh_time_min = $this->config_minutes($rcmail, 'plogin_refresh_time_min',
+			self::DEFAULT_REFRESH_TIME_MIN, PHP_INT_MAX);
+		$this->expire_time_min = $this->config_minutes($rcmail, 'plogin_expire_time_min',
+			self::DEFAULT_EXPIRE_TIME_MIN, self::MAX_EXPIRE_TIME_MIN);
+		if ($this->refresh_time_min >= $this->expire_time_min) {
+			error_log('rc_persistent_login: "plogin_refresh_time_min" (' . $this->refresh_time_min
+				. ') must be less than "plogin_expire_time_min" (' . $this->expire_time_min
+				. '), using defaults of ' . self::DEFAULT_REFRESH_TIME_MIN . ' and '
+				. self::DEFAULT_EXPIRE_TIME_MIN . ' minutes');
+			$this->refresh_time_min = self::DEFAULT_REFRESH_TIME_MIN;
 			$this->expire_time_min = self::DEFAULT_EXPIRE_TIME_MIN;
 		}
-		$max_lifetime_days = filter_var(
-			$rcmail->config->get('plogin_max_lifetime_days', self::DEFAULT_MAX_LIFETIME_DAYS),
-			FILTER_VALIDATE_INT,
-			array('options' => array('min_range' => 1, 'max_range' => self::MAX_LIFETIME_DAYS))
-		);
-		if ($max_lifetime_days === false) {
-			error_log('rc_persistent_login: invalid "plogin_max_lifetime_days", using default of '
-				. self::DEFAULT_MAX_LIFETIME_DAYS . ' days');
-			$max_lifetime_days = self::DEFAULT_MAX_LIFETIME_DAYS;
+		if ($this->debug_enabled) {
+			$this->refresh_time_min = self::DEBUG_REFRESH_TIME_MIN;
 		}
-		$this->max_lifetime_days = $max_lifetime_days;
 		$cookie_name = $rcmail->config->get('plogin_cookie_name', self::COOKIE_DEFAULT_NAME);
 		// Accept legacy full names such as "__Host-plogin"; the prefix is always added below.
 		if (is_string($cookie_name) && stripos($cookie_name, self::COOKIE_PREFIX) === 0) {
@@ -106,7 +107,7 @@ class rc_persistent_login extends rcube_plugin
 		}
 		try {
 			$this->session = new persistent_login_session(
-				new persistent_login_jwt($secret, self::JWT_ISSUER, self::JWT_AUDIENCE), $this->max_lifetime_days);
+				new persistent_login_jwt($secret, self::JWT_ISSUER, self::JWT_AUDIENCE), $this->expire_time_min);
 		}
 		catch (persistent_login_jwt_exception $e) {
 			// abort plugin initialization
@@ -114,7 +115,6 @@ class rc_persistent_login extends rcube_plugin
 			return;
 		}
 
-		$this->debug_enabled = $rcmail->config->get('plogin_debug_enable', false) === true;
 		$this->audit = persistent_login_audit::from_config(
 			$rcmail->config->get('plogin_audit_log', ''),
 			$this->debug_enabled
@@ -139,6 +139,17 @@ class rc_persistent_login extends rcube_plugin
 		if ($this->debug_enabled && $this->has_audit_destination()) {
 			$this->add_hook('ready', array($this, 'audit_mailbox_load'));
 		}
+	}
+
+	private function config_minutes(rcmail $rcmail, string $name, int $default, int $max): int
+	{
+		$value = filter_var($rcmail->config->get($name, $default), FILTER_VALIDATE_INT,
+			array('options' => array('min_range' => 1, 'max_range' => $max)));
+		if ($value === false) {
+			error_log('rc_persistent_login: invalid "' . $name . '", using default of ' . $default . ' minutes');
+			return $default;
+		}
+		return $value;
 	}
 
 	function startup($args)
@@ -283,11 +294,7 @@ class rc_persistent_login extends rcube_plugin
 		}
 
 		$now = time();
-		$expires = $now + $this->expire_time_min * 60;
-		$renew_after = min($this->debug_enabled ? 60 : 86400, intdiv($remembered['expires'] - $remembered['issued_at'], 2));
-		if ($remembered['expires'] <= $now || $expires <= $remembered['expires']
-			|| $now - $remembered['issued_at'] < $renew_after
-		) {
+		if ($remembered['expires'] <= $now || $now - $remembered['issued_at'] < $this->refresh_time_min * 60) {
 			return $args;
 		}
 
@@ -302,7 +309,7 @@ class rc_persistent_login extends rcube_plugin
 		}
 
 		$client_id = $this->write_persistent_cookie($remembered['user'], $remembered['host'],
-			$remembered['encrypted_password'], $expires, $remembered['roaming'], $remembered['rotated'], $remembered['client_id']);
+			$remembered['encrypted_password'], $remembered['roaming'], $remembered['rotated'], $remembered['client_id']);
 		if ($client_id !== null && $this->debug_enabled) {
 			$this->audit(persistent_login_audit_log_event_id::ev_session_renewed, $remembered['user'],
 				array('ip_changed' => $remembered['rotated']), $client_id);
@@ -416,12 +423,12 @@ class rc_persistent_login extends rcube_plugin
 
 		// Roundcube also calls this hook when building the sections list.
 		$remembered = ($args['current'] ?? null) === self::PREFERENCES_SECTION ? $this->current_remembered_session() : null;
-		$expires = $remembered === null
-			? htmlspecialchars($this->gettext('plogin_expire_time_unavailable'))
-			: $this->format_time_entry($remembered['expires'], $this->expiry_description($remembered['expires']));
-		$created = $remembered === null
-			? htmlspecialchars($this->gettext('plogin_expire_time_unavailable'))
-			: $this->format_time_entry($remembered['issued_at'], $this->creation_description($remembered['issued_at']));
+		$locale = $_SESSION['language'] ?? null;
+		$unavailable = htmlspecialchars($this->gettext('plogin_expire_time_unavailable'));
+		$format = fn (int $timestamp) => htmlspecialchars(
+			UUIDv7::format_time(new DateTimeImmutable('@' . $timestamp), locale: $locale));
+		$renewed = $remembered === null ? $unavailable : $format($remembered['issued_at']);
+		$expires = $remembered === null ? $unavailable : $format($remembered['expires']);
 		$client_id = $remembered['client_id'] ?? null;
 		$args['blocks'][self::PREFERENCES_SECTION] = array(
 			'name' => htmlspecialchars($this->gettext('plogin_preferences')),
@@ -432,12 +439,12 @@ class rc_persistent_login extends rcube_plugin
 				),
 				'plogin_client_created' => array(
 					'title' => htmlspecialchars($this->gettext('plogin_client_created')),
-					'content' => htmlspecialchars($client_id?->format(locale: $_SESSION['language'] ?? null)
+					'content' => htmlspecialchars($client_id?->format(locale: $locale)
 						?? $this->gettext('plogin_client_id_unavailable')),
 				),
-				'plogin_created_time' => array(
-					'title' => htmlspecialchars($this->gettext('plogin_created_time')),
-					'content' => $created,
+				'plogin_renewed_time' => array(
+					'title' => htmlspecialchars($this->gettext('plogin_renewed_time')),
+					'content' => $renewed,
 				),
 				'plogin_expire_time' => array(
 					'title' => htmlspecialchars($this->gettext('plogin_expire_time')),
@@ -470,42 +477,6 @@ class rc_persistent_login extends rcube_plugin
 			return null;
 		}
 		return $remembered;
-	}
-
-	private function expiry_description(int $expires): string
-	{
-		$remaining = $expires - time();
-		$label = match (true) {
-			$remaining < 60 => 'plogin_expiry_within_minute',
-			$remaining < 3600 => 'plogin_expiry_within_hour',
-			$remaining < 86400 => 'plogin_expiry_later_today',
-			$remaining < 7 * 86400 => 'plogin_expiry_after_today',
-			$remaining < 14 * 86400 => 'plogin_expiry_after_week',
-			$remaining < 31 * 86400 => 'plogin_expiry_few_weeks',
-			default => 'plogin_expiry_over_month',
-		};
-		return $this->gettext($label);
-	}
-
-	private function creation_description(int $issued_at): string
-	{
-		$age = time() - $issued_at;
-		$label = match (true) {
-			$age < 60 => 'plogin_created_just_now',
-			$age < 3600 => 'plogin_created_within_hour',
-			$age < 86400 => 'plogin_created_today',
-			$age < 7 * 86400 => 'plogin_created_few_days',
-			$age < 14 * 86400 => 'plogin_created_over_week',
-			$age < 31 * 86400 => 'plogin_created_few_weeks',
-			default => 'plogin_created_over_month',
-		};
-		return $this->gettext($label);
-	}
-
-	private function format_time_entry(int $timestamp, string $description): string
-	{
-		return '<span title="' . htmlspecialchars(date('l, j F, H:i:s', $timestamp), ENT_QUOTES, 'UTF-8')
-			. '">' . htmlspecialchars($description) . '</span>';
 	}
 
 	function audit_mailbox_load($args)
@@ -544,7 +515,7 @@ class rc_persistent_login extends rcube_plugin
 				}
 				else {
 					$this->write_persistent_cookie($remembered['user'], $remembered['host'],
-						$remembered['encrypted_password'], $remembered['expires'], $remembered['roaming'], true, $remembered['client_id']);
+						$remembered['encrypted_password'], $remembered['roaming'], true, $remembered['client_id']);
 				}
 			}
 		}
@@ -684,23 +655,22 @@ class rc_persistent_login extends rcube_plugin
 			}
 		}
 
-		$expires = time() + $this->expire_time_min * 60;
 		$username = (string) $rcmail->user->data['username'];
 		$client_id = $username === ($this->authenticate_args['user'] ?? null) ? $this->client_id : null;
 		$this->write_persistent_cookie($username, (string) $host, (string) $_SESSION['password'],
-			$expires, $this->roaming_claims, $replace, $client_id);
+			$this->roaming_claims, $replace, $client_id);
 	}
 
 	private function write_persistent_cookie(
-		string $username, string $host, string $encrypted_password, int $expires, ?array $roaming, bool $replace, ?UUIDv7 $client_id
+		string $username, string $host, string $encrypted_password, ?array $roaming, bool $replace, ?UUIDv7 $client_id
 	): ?UUIDv7 {
 		try {
 			$issued_id = $client_id ?? (new UUIDv7())->create();
-			$expires = min($expires, $this->session->absolute_expiration($issued_id)->getTimestamp());
+			$expires = $this->session->absolute_expiration($issued_id)->getTimestamp();
 			// the password is kept in Roundcube's session encryption format.
 			$token = $this->session->issue(
 				$username, $host, $encrypted_password,
-				$expires, $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null, $roaming, $issued_id);
+				$_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null, $roaming, $issued_id);
 		}
 		catch (persistent_login_jwt_exception | persistent_login_roaming_exception | \Random\RandomException $e) {
 			error_log('unable to create persistent login token: ' . $e->getMessage());

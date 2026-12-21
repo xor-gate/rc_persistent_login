@@ -207,6 +207,7 @@ class PersistentLoginPluginTest extends TestCase
 		$plugin->authenticate($this->loginArgs());
 		$plugin->login_after(array());
 		$cookie = $this->lastCookie();
+		$claims = $this->jwt()->decode($cookie['value']);
 		$entries = $logger->log_fetch_last_entries(10);
 		$this->assertCount(1, $entries);
 		$this->assertMatchesRegularExpression(self::UUID_V7_PATTERN, $entries[0]->client_id);
@@ -234,7 +235,7 @@ class PersistentLoginPluginTest extends TestCase
 			$this->assertSame('No remembered login available.',
 				$discovered['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['content']);
 			$this->assertSame('No remembered login available.',
-				$discovered['blocks']['plogin_persistent_login']['options']['plogin_created_time']['content']);
+				$discovered['blocks']['plogin_persistent_login']['options']['plogin_renewed_time']['content']);
 			$shown = $list($prefs);
 			$this->assertSame(array('title' => 'Client ID', 'content' => $entries[0]->client_id),
 				$shown['blocks']['plogin_persistent_login']['options']['plogin_client_id']);
@@ -246,18 +247,15 @@ class PersistentLoginPluginTest extends TestCase
 					$list($prefs)['blocks']['plogin_persistent_login']['options']['plogin_client_created']['content']);
 				$this->assertMatchesRegularExpression('/\A(maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag), /',
 					(new UUIDv7())->format($entries[0]->client_id, locale: 'nl_NL'));
+				$this->assertSame(UUIDv7::format_time(new DateTimeImmutable('@' . $claims['exp']), locale: 'nl_NL'),
+					$list($prefs)['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['content']);
 				unset($_SESSION['language']);
 			}
-			$this->assertSame('Expire time', $shown['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['title']);
-			$this->assertSame('Created time', $shown['blocks']['plogin_persistent_login']['options']['plogin_created_time']['title']);
-			$this->assertMatchesRegularExpression(
-				'/\A<span title="[^"]+">After today<\/span>\z/',
-				$shown['blocks']['plogin_persistent_login']['options']['plogin_expire_time']['content']
-			);
-			$this->assertMatchesRegularExpression(
-				'/\A<span title="[^"]+">Just now<\/span>\z/',
-				$shown['blocks']['plogin_persistent_login']['options']['plogin_created_time']['content']
-			);
+			$options = $shown['blocks']['plogin_persistent_login']['options'];
+			$this->assertSame(array('title' => 'Renewed',
+				'content' => UUIDv7::format_time(new DateTimeImmutable('@' . $claims['iat']))), $options['plogin_renewed_time']);
+			$this->assertSame(array('title' => 'Expires',
+				'content' => UUIDv7::format_time(new DateTimeImmutable('@' . $claims['exp']))), $options['plogin_expire_time']);
 			$this->assertArrayNotHasKey('preferences_save', $plugin->hooks);
 		}
 
@@ -265,7 +263,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertEquals($entries, $logger->log_fetch_last_entries(10));
 	}
 
-	public function testPreferencesShowHumanReadableExpiryWithFullDateTooltip(): void
+	public function testPreferencesShowRenewedAndExpiryInClientCreatedFormat(): void
 	{
 		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
 		$plugin = $this->plugin();
@@ -274,66 +272,17 @@ class PersistentLoginPluginTest extends TestCase
 			'user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993,
 		);
 		$prefs = array('section' => 'plogin_persistent_login', 'blocks' => array(), 'current' => 'plogin_persistent_login');
-		$cases = array(
-			30 => 'Within one minute',
-			180 => 'Within the hour',
-			4000 => 'Later today',
-			2 * 86400 => 'After today',
-			9 * 86400 => 'After a week',
-			21 * 86400 => 'In a few weeks',
-			32 * 86400 => 'In more than a month',
-		);
+		$issued_at = time() - 9 * 86400;
+		$expires = time() + 21 * 86400;
+		$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => $issued_at)->encode(array(
+			'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org',
+			'pwd' => $_SESSION['password'], 'exp' => $expires,
+			'client_id' => (new UUIDv7())->create(new DateTimeImmutable('@' . ($issued_at - 86400)))->toString(),
+		) + $this->roamingClaims());
+		$options = $plugin->preferences_list($prefs)['blocks']['plogin_persistent_login']['options'];
 
-		foreach ($cases as $remaining => $description) {
-			$expires = time() + $remaining;
-			$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
-				'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org',
-				'pwd' => $_SESSION['password'], 'exp' => $expires,
-				'client_id' => (new UUIDv7())->create()->toString(),
-			) + $this->roamingClaims());
-			$options = $plugin->preferences_list($prefs)['blocks']['plogin_persistent_login']['options'];
-
-			$this->assertSame(
-				'<span title="' . date('l, j F, H:i:s', $expires) . '">' . $description . '</span>',
-				$options['plogin_expire_time']['content']
-			);
-		}
-	}
-
-	public function testPreferencesShowHumanReadableCreationTimeWithFullDateTooltip(): void
-	{
-		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
-		$plugin = $this->plugin();
-		$plugin->preferences_sections_list(array('list' => array()));
-		$_SESSION += array(
-			'user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993,
-		);
-		$prefs = array('section' => 'plogin_persistent_login', 'blocks' => array(), 'current' => 'plogin_persistent_login');
-		$cases = array(
-			30 => 'Just now',
-			180 => 'Within the last hour',
-			4000 => 'Earlier today',
-			2 * 86400 => 'A few days ago',
-			9 * 86400 => 'Over a week ago',
-			21 * 86400 => 'A few weeks ago',
-			32 * 86400 => 'Over a month ago',
-		);
-
-		foreach ($cases as $age => $description) {
-			$issued_at = time() - $age;
-			$expires = time() + 3600;
-			$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => $issued_at)->encode(array(
-				'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org',
-				'pwd' => $_SESSION['password'], 'exp' => $expires,
-				'client_id' => (new UUIDv7())->create()->toString(),
-			) + $this->roamingClaims());
-			$options = $plugin->preferences_list($prefs)['blocks']['plogin_persistent_login']['options'];
-
-			$this->assertSame(
-				'<span title="' . date('l, j F, H:i:s', $issued_at) . '">' . $description . '</span>',
-				$options['plogin_created_time']['content']
-			);
-		}
+		$this->assertSame(date('l, j F, H:i:s', $issued_at), $options['plogin_renewed_time']['content']);
+		$this->assertSame(date('l, j F, H:i:s', $expires), $options['plogin_expire_time']['content']);
 	}
 
 	public function testPreferencesHideUnavailableOrUnverifiedClientId(): void
@@ -491,7 +440,7 @@ class PersistentLoginPluginTest extends TestCase
 
 		$cookie = $this->lastCookie();
 		$this->assertSame('__Host-plogin', $cookie['name']);
-		$this->assertEqualsWithDelta(time() + 4320 * 60, $cookie['exp'], 5);
+		$this->assertEqualsWithDelta(time() + 43200 * 60, $cookie['exp'], 5);
 		$this->assertStringNotContainsString('alice', $cookie['value']);
 		$this->assertStringNotContainsString('p@ss', $cookie['value']);
 
@@ -519,15 +468,37 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testExpireTimeIsConfiguredInMinutes()
 	{
+		rcmail::get_instance()->config->values['plogin_refresh_time_min'] = 1;
 		$this->assertEqualsWithDelta(90 * 60, $this->expiryForConfig(90), 5);
 		$this->assertEqualsWithDelta(15 * 60, $this->expiryForConfig('15'), 5);
 	}
 
 	public function testInvalidExpireTimeFallsBackToDefault()
 	{
-		foreach (array(0, -5, 'abc', 1.5, '', array(10)) as $value) {
+		foreach (array(0, -5, 'abc', 1.5, '', array(10), rc_persistent_login::MAX_EXPIRE_TIME_MIN + 1) as $value) {
 			$this->assertEqualsWithDelta(rc_persistent_login::DEFAULT_EXPIRE_TIME_MIN * 60,
 				$this->expiryForConfig($value), 5, var_export($value, true));
+		}
+	}
+
+	public function testDebugKeepsConfiguredExpireTime(): void
+	{
+		$config = rcmail::get_instance()->config;
+		$config->values['plogin_debug_enable'] = true;
+		$config->values['plogin_refresh_time_min'] = 1;
+		$this->assertEqualsWithDelta(90 * 60, $this->expiryForConfig(90), 5);
+	}
+
+	public function testRefreshNotBelowExpireFallsBackToDefaults(): void
+	{
+		$config = rcmail::get_instance()->config;
+		foreach (array(false, true) as $debug) {
+			$config->values['plogin_debug_enable'] = $debug;
+			foreach (array(60, 61) as $refresh) {
+				$config->values['plogin_refresh_time_min'] = $refresh;
+				$this->assertEqualsWithDelta(rc_persistent_login::DEFAULT_EXPIRE_TIME_MIN * 60,
+					$this->expiryForConfig(60), 5, var_export(array($debug, $refresh), true));
+			}
 		}
 	}
 
@@ -551,7 +522,7 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testAbsoluteLifetimeCanBeConfigured(): void
 	{
-		rcmail::get_instance()->config->values['plogin_max_lifetime_days'] = 45;
+		rcmail::get_instance()->config->values['plogin_expire_time_min'] = 45 * 24 * 60;
 		$client_id = (new UUIDv7())->create(
 			new DateTimeImmutable('@' . (time() - 44 * 86400))
 		);
@@ -564,12 +535,9 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 		rcmail::get_instance()->user->data['username'] = 'alice@example.org';
 		$plugin->set_persistent_cookie();
-		$expires = $this->lastCookie()['exp'];
-		$this->assertLessThanOrEqual(
-			$client_id->time()->modify('+45 days')->getTimestamp(),
-			$expires
-		);
-		$this->assertLessThan(time() + 3 * 86400, $expires);
+		$cookie = $this->lastCookie();
+		$this->assertSame($client_id->time()->modify('+45 days')->getTimestamp(), $cookie['exp']);
+		$this->assertSame($cookie['exp'], $this->jwt()->decode($cookie['value'])['exp']);
 	}
 
 	public function testLegacyRememberMeFieldIsIgnored()
@@ -641,6 +609,7 @@ class PersistentLoginPluginTest extends TestCase
 		$claims = $this->jwt()->decode($second);
 		$this->assertSame('alice@example.org', $claims['sub']);
 		$this->assertSame($this->jwt()->decode($first)['roam_rtok'], $claims['roam_rtok']);
+		$this->assertSame($this->jwt()->decode($first)['exp'], $claims['exp']);
 	}
 
 	public function testRoamingCookieRotatesAfterSuccessfulLoginOnAnotherNetwork()
@@ -1228,7 +1197,11 @@ class PersistentLoginPluginTest extends TestCase
 	{
 		$logger = $this->enableAudit();
 		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
-		$_COOKIE['__Host-plogin'] = $this->validMailboxToken(array('client_id' => (new UUIDv7())->create()->toString()));
+		$client_id = (new UUIDv7())->create();
+		$_COOKIE['__Host-plogin'] = $this->validMailboxToken(array(
+			'client_id' => $client_id->toString(),
+			'exp' => $client_id->time()->getTimestamp() + rc_persistent_login::DEFAULT_EXPIRE_TIME_MIN * 60,
+		));
 		$old = $this->jwt()->decode($_COOKIE['__Host-plogin']);
 		$_SESSION['password'] = 'different-session-password';
 		$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
@@ -1562,34 +1535,37 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array(), rcmail::get_instance()->output->redirects);
 	}
 
-	private function seedRenewal(int $lifetime, int $age, string $hook): array
+	private function seedRenewal(mixed $refresh, int $age, string $hook, int $lifetime = 43200): array
 	{
-		rcmail::get_instance()->config->values['plogin_expire_time_min'] = $lifetime;
+		$config = rcmail::get_instance()->config;
+		$config->values['plogin_refresh_time_min'] = $refresh;
+		$config->values['plogin_expire_time_min'] = $lifetime;
 		$_SESSION += array('user_id' => 42, 'username' => 'alice@example.org', 'storage_ssl' => 'ssl', 'storage_port' => 993);
 		$roaming = $this->roamingClaims();
 		$issued_at = time() - $age;
 		$_COOKIE['__Host-plogin'] = $this->jwt(self::SECRET, fn () => $issued_at)->encode(array(
 			'sub' => 'alice@example.org', 'host' => 'ssl://imap.example.org',
 			'pwd' => $_SESSION['password'], 'exp' => $issued_at + $lifetime * 60,
-			'client_id' => (new UUIDv7())->create()->toString(),
+			'client_id' => (new UUIDv7())->create(new DateTimeImmutable('@' . $issued_at))->toString(),
 		) + $roaming);
 		return array($this->plugin()->hooks[$hook], $roaming);
 	}
 
 	#[DataProvider('renewalCadences')]
 	public function testCookieRenewsAtTheConfiguredThreshold(
-		int $lifetime, int $threshold, string $hook, bool $move, bool $debug
+		mixed $refresh, int $threshold, string $hook, bool $move, bool $debug
 	): void {
 		$logger = $this->enableAudit();
 		rcmail::get_instance()->config->values['plogin_debug_enable'] = $debug;
 		$args = $hook === 'refresh' ? array('last' => 123) : array();
-		[$renew] = $this->seedRenewal($lifetime, $threshold - 5, $hook);
+		[$renew] = $this->seedRenewal($refresh, $threshold - 5, $hook);
 		$this->assertSame($args, $renew($args));
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 		$this->assertSame(array(), $logger->log_fetch_last_entries(10));
 
-		[$renew, $roaming] = $this->seedRenewal($lifetime, $threshold + 5, $hook);
-		$salt = $this->jwt()->decode($_COOKIE['__Host-plogin'])['client_id'];
+		[$renew, $roaming] = $this->seedRenewal($refresh, $threshold + 5, $hook);
+		$old = $this->jwt()->decode($_COOKIE['__Host-plogin']);
+		$salt = $old['client_id'];
 		if ($move) {
 			$_SERVER['REMOTE_ADDR'] = '2001:db8::10';
 		}
@@ -1599,8 +1575,8 @@ class PersistentLoginPluginTest extends TestCase
 		$claims = $this->jwt()->decode($cookie['value']);
 		$this->assertHostCookieOptions($cookie);
 		$this->assertSame($claims['exp'], $cookie['exp']);
-		$this->assertGreaterThanOrEqual($before_renewal + $lifetime * 60, $claims['exp']);
-		$this->assertLessThanOrEqual(time() + $lifetime * 60, $claims['exp']);
+		$this->assertSame($old['exp'], $claims['exp']);
+		$this->assertGreaterThanOrEqual($before_renewal, $claims['iat']);
 		$this->assertSame('ssl://imap.example.org', $claims['host']);
 		$this->assertSame($_SESSION['password'], $claims['pwd']);
 		$this->assertSame($salt, $claims['client_id']);
@@ -1632,20 +1608,21 @@ class PersistentLoginPluginTest extends TestCase
 	public static function renewalCadences(): array
 	{
 		return array(
-			'default lifetime' => array(4320, 86400, 'keep_alive', false, false),
-			'short lifetime' => array(10, 300, 'refresh', false, false),
-			'debug default lifetime' => array(4320, 60, 'keep_alive', false, true),
-			'debug short lifetime' => array(1, 30, 'refresh', true, true),
+			'default refresh' => array(1440, 86400, 'keep_alive', false, false),
+			'short refresh' => array(5, 300, 'refresh', false, false),
+			'invalid refresh uses default' => array(0, 86400, 'keep_alive', false, false),
+			'debug overrides configured refresh' => array(1440, 60, 'keep_alive', false, true),
+			'debug roaming' => array(5, 60, 'refresh', true, true),
 		);
 	}
 
 	public function testRenewalRequiresLiveCookieAndMatchingImapSession(): void
 	{
-		[$renew] = $this->seedRenewal(10, 601, 'keep_alive');
+		[$renew] = $this->seedRenewal(5, 601, 'keep_alive', 10);
 		$renew(array());
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 
-		[$renew] = $this->seedRenewal(10, 305, 'keep_alive');
+		[$renew] = $this->seedRenewal(5, 305, 'keep_alive', 10);
 		$_SESSION['storage_port'] = 999;
 		$renew(array());
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
@@ -1668,7 +1645,7 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testRenewalClearsCookieRejectedByRoamingValidation(): void
 	{
-		[$renew] = $this->seedRenewal(10, 305, 'keep_alive');
+		[$renew] = $this->seedRenewal(5, 305, 'keep_alive', 10);
 		$_SERVER['HTTP_USER_AGENT'] = 'OtherBrowser/1';
 		$renew(array());
 		$this->assertCookieRemoved();
@@ -1677,7 +1654,7 @@ class PersistentLoginPluginTest extends TestCase
 	public function testRenewalSucceedsWithoutAuditWhenDebugIsDisabled(): void
 	{
 		$logger = $this->enableAudit();
-		[$renew] = $this->seedRenewal(10, 305, 'keep_alive');
+		[$renew] = $this->seedRenewal(5, 305, 'keep_alive', 10);
 		$renew(array());
 
 		$this->assertNotSame('', $this->lastCookie()['value']);
@@ -1688,7 +1665,7 @@ class PersistentLoginPluginTest extends TestCase
 	{
 		$logger = $this->enableAudit();
 		rcmail::get_instance()->config->values['plogin_debug_enable'] = true;
-		$this->seedRenewal(10, 305, 'keep_alive');
+		$this->seedRenewal(5, 305, 'keep_alive', 10);
 		$plugin = new class extends persistent_login_plugin_stub {
 			protected function send_cookie(string $name, string $value, array $options): bool
 			{
@@ -1704,7 +1681,7 @@ class PersistentLoginPluginTest extends TestCase
 
 	public function testRenewalRejectsCookieForDisallowedImapHost(): void
 	{
-		[$renew] = $this->seedRenewal(10, 305, 'keep_alive');
+		[$renew] = $this->seedRenewal(5, 305, 'keep_alive', 10);
 		rcmail::get_instance()->config->values['imap_host'] = 'ssl://other.example.org:993';
 		$renew(array());
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);

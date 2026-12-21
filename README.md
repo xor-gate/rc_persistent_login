@@ -64,13 +64,13 @@ Plugin configuration options:
 The plugin no longer restricts its availability by client network. Configure
 any required network access restrictions in trusted infrastructure.
 
-| Option                     | Default     | Description                                                     |
-|----------------------------|-------------|-----------------------------------------------------------------|
-| `plogin_secret`            | (required)  | Random server-side encryption secret, at least 32 bytes         |
-| `plogin_expire_min`        | `4320` (3d) | Persistent login (cookie) expire time in minutes (cookie & JWT) |
-| `plogin_audit_log`         | `''`        | Optional local JSON Lines path and/or HTTPS webhook URL (HTTP allowed only in debug) |
-| `plogin_debug_enable`      | `false`     | Enable debug preferences, audit events and shorter renewal threshold |
-| `plogin_max_lifetime_days` | `30`        | Absolute persistent maximum login age (from UUIDv7 client ID creation time) |
+| Option                     | Default       | Description                                                     |
+|----------------------------|---------------|-----------------------------------------------------------------|
+| `plogin_secret`            | (required)    | Random server-side encryption secret, at least 32 bytes         |
+| `plogin_refresh_time_min`  | `1440` (24h)  | Minimum token age in minutes before a keep-alive/refresh reissues it (never extends expiry); must be less than `plogin_expire_time_min`, otherwise both fall back to defaults |
+| `plogin_expire_time_min`   | `43200` (30d) | Absolute lifetime in minutes from UUIDv7 client ID creation (JWT `exp` and cookie expiry); no sliding expiry and no idle timeout |
+| `plogin_audit_log`         | `''`          | Optional local JSON Lines path and/or HTTPS webhook URL (HTTP allowed only in debug) |
+| `plogin_debug_enable`      | `false`       | Enable debug preferences and audit events; overrides refresh to 1 minute (expire time is unchanged) |
 
 `plogin_secret` must be configured: otherwise the plugin is disabled and an
 error is written to PHP's error log. See [Secret and revoke issued tokens](./docs/design-details.md#secret-and-revoke-issued-tokens)

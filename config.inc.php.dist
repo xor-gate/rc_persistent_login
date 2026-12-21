@@ -1,33 +1,38 @@
 <?php
 // ----------------------------------
 // PERSISTENT LOGIN / REMEMBER ME
+// Settings for xor-gate/rc_persistent_login
 // ----------------------------------
 
-// Lifetime in MINUTES for both the persistent cookie and the encrypted token
-// (3 * 24 * 60 = 3 days). A successful remembered sign-in resets both expiries.
-// An authenticated keep-alive or mailbox refresh can also renew them before
-// expiry, once the token reaches 24 hours of age or half its lifetime,
-// whichever comes first. No eligible request before expiry means no renewal.
-// Debug mode lowers the 24-hour threshold to one minute, but does not change
-// the lifetime or the browser's refresh interval.
-//
-// At expiry the browser normally discards the cookie. A missing cookie cannot
-// be renewed or audited as an expired token. If the browser still sends it,
-// background renewal will not extend an expired token. Remembered sign-in
-// allows 60 seconds of clock skew and clears the cookie on expiration rejection.
-//
-// Expiry does not end Roundcube's own web session, and its session_lifetime
-// does not need to match this setting. Once signed out without a usable
-// persistent cookie, sign in and tick "Keep me logged in" again.
-// Must be a positive integer in minutes . Invalid values (including 0 and -1)
-// fall back to 4320 (3 days) are logged.
-$config['plogin_expire_time_min'] = 3 * 24 * 60;
+// Minimum token age in MINUTES before the persistent cookie and encrypted
+// token are reissued (default 24 * 60 = 24 hours). An authenticated keep-alive
+// or mailbox refresh at or after this age issues a fresh token (new "iat"
+// issue time and roaming refresh token). Reissuing never extends the expiry
+// set by plogin_expire_time_min. No eligible request means no reissue.
+// Must be a positive integer; invalid values are logged and fall back to 1440.
+// Must be less than plogin_expire_time_min; otherwise an error is logged and
+// both fall back to their defaults (1440 and 43200).
+// Overridden to 1 minute when plogin_debug_enable is true.
+$config['plogin_refresh_time_min'] = 24 * 60;
 
-// Absolute maximum age of a persistent login, measured from the UUIDv7
-// client_id creation time. Renewals preserve this timestamp and cannot extend
-// the absolute lifetime. Must be between 1 and 36500 days; invalid values are
-// logged and fall back to 30 days.
-$config['plogin_max_lifetime_days'] = 30;
+// Absolute lifetime in MINUTES of a persistent login (default 30 * 24 * 60 =
+// 30 days), measured from the UUIDv7 client_id creation time. This fixed
+// timestamp is written as the JWT "exp" claim and the cookie expiry, and is
+// preserved across remembered sign-ins, reissues and IP roaming: there is no
+// sliding expiry. After it passes, sign in and tick "Keep me logged in" again.
+//
+// There is NO inactivity (idle) timeout: an unused cookie stays valid until
+// this absolute expiry. Keep it short on shared or untrusted devices.
+//
+// At expiry the browser normally discards the cookie. If the browser still
+// sends it, remembered sign-in rejects it without clock-skew leeway and clears
+// the cookie. Expiry does not end Roundcube's own web session; its
+// session_lifetime does not need to match this setting.
+// Must be between 1 and 52560000 (100 years); invalid values are logged and
+// fall back to 43200. Must be greater than plogin_refresh_time_min; otherwise an
+// error is logged and both fall back to their defaults (1440 and 43200).
+// Not changed by plogin_debug_enable.
+$config['plogin_expire_time_min'] = 30 * 24 * 60;
 
 // Optional cookie name (default: "plogin"). The "__Host-" prefix is always
 // added, so the browser cookie is "__Host-<name>". Allowed: letters, digits,
@@ -47,7 +52,8 @@ $config['plogin_secret'] = '';
 // is boolean true), or both together. Leave empty ('' or []) to disable.
 $config['plogin_audit_log'] = '';
 
-// Cap the renewal threshold at one minute; shorter half-lifetimes still apply.
+// Debug mode. Overrides plogin_refresh_time_min to 1 minute, ignoring its
+// configured value; plogin_expire_time_min is still used as configured.
 // Also log successful remembered sign-ins, cookie renewals, and validated
 // mailbox page loads when an audit destination is configured.
 // Enable the read-only Persistent Login preferences section.

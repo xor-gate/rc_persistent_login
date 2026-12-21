@@ -62,16 +62,17 @@ class UUIDv7 implements Stringable
 		if ($uuid !== null && !$this->decode($uuid)) {
 			return null;
 		}
-		if ($this->time === null) {
-			return null;
-		}
+		return $this->time === null ? null : self::format_time($this->time, $timezone, $locale);
+	}
 
+	public static function format_time(DateTimeInterface $time, ?DateTimeZone $timezone = null, ?string $locale = null): string
+	{
 		$timezone ??= new DateTimeZone(date_default_timezone_get());
 		if ($locale !== null && $locale !== '' && class_exists(IntlDateFormatter::class)) {
 			try {
 				$formatter = new IntlDateFormatter($locale, IntlDateFormatter::NONE, IntlDateFormatter::NONE,
 					$timezone, IntlDateFormatter::GREGORIAN, self::INTL_DISPLAY_PATTERN);
-				$formatted = $formatter->format($this->time);
+				$formatted = $formatter->format($time);
 				if (is_string($formatted)) {
 					return $formatted;
 				}
@@ -81,7 +82,7 @@ class UUIDv7 implements Stringable
 			}
 		}
 
-		return $this->time->setTimezone($timezone)->format(self::DISPLAY_FORMAT);
+		return DateTimeImmutable::createFromInterface($time)->setTimezone($timezone)->format(self::DISPLAY_FORMAT);
 	}
 
 	// Lowercase canonical form, or null when there is no valid UUID.
