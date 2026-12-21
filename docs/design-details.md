@@ -11,7 +11,7 @@ authenticated JSON Web Token (JWE compact serialization, `alg: dir`,
 `enc: A256GCM`) in a cookie. The token contains the username, the IMAP host and
 the password (still additionally encrypted with Roundcube's `des_key`), the
 UUIDv7 `client_id`, the roaming claims (`roam_ipcurrent`, `roam_ipprevious`,
-`roam_ua_hash`, `roam_rtok`) and the standard `iss`, `aud`, `iat`, `nbf`, `exp`
+`roam_rtok`) and the standard `iss`, `aud`, `iat`, `nbf`, `exp`
 and `jti` claims. On the next visit the token is decrypted, validated and used
 to log the user in again. Persistent login requires HTTPS; no database is
 required.
@@ -55,8 +55,8 @@ When `plogin_debug_enable` is `true`, `plogin_refresh_time_min` is forced to
 changed. Debug mode does not change how often the browser sends requests.
 
 **No inactivity timeout.** Because the server keeps no state, an unused cookie
-stays valid until its absolute expiry. A copied cookie presented with a
-matching User-Agent remains usable for that whole period (see PL-03 and PL-06
+stays valid until its absolute expiry. A copied cookie remains usable from
+any browser for that whole period (see PL-03 and PL-06
 in the [security audit](../SECURITY_AUDIT.md)). Keep `plogin_expire_time_min`
 short where this matters.
 
@@ -74,21 +74,21 @@ because no token arrives.
 
 ### Roaming between networks
 
-Remembered logins support switching networks by default. If the User-Agent is
-unchanged, a successful remembered login from a different IP moves the old IP
-into the previous-IP field and generates a new roaming refresh token. On the
-same IP, the roaming fields stay unchanged while a fresh token with the same
-absolute expiry is issued.
-A changed or missing User-Agent, or a missing or invalid IP, requires a normal
-login. This does not change how Roundcube handles already-active sessions.
+Remembered logins support switching networks by default. A successful
+remembered login from a different IP moves the old IP into the previous-IP
+field and generates a new roaming refresh token. On the same IP, the roaming
+fields stay unchanged while a fresh token with the same absolute expiry is
+issued. A missing or invalid IP requires a normal login. The cookie is not
+bound to the browser's User-Agent, so browser updates do not sign users out.
+Tokens from older versions that still carry a `roam_ua_hash` claim are
+accepted; the claim is dropped at the next reissue. This does not change how Roundcube handles already-active sessions.
 
 Roaming reads `REMOTE_ADDR` and ignores raw forwarding headers. Behind a
 reverse proxy, configure trusted infrastructure to set `REMOTE_ADDR` to the
 client address if you want roaming to detect client network changes.
 
 The refresh token is part of the encrypted cookie, not a second credential.
-The User-Agent can be copied, and neither an IP change nor the previous IP
-proves browser identity. With no server-side state, rotating the cookie does
+Neither an IP change nor the previous IP proves browser identity. With no server-side state, rotating the cookie does
 not invalidate an older copy that is still valid.
 
 ## Configuration
@@ -194,8 +194,7 @@ still apply. Older log records with a 32-character hex `client_id` remain
 readable.
 
 The ID stays the same through remembered sign-ins, refreshes, and IP changes.
-Separate browser sessions get different IDs, even with the same username and
-User-Agent. Logging out, clearing the cookie, or letting it expire means the
+Separate browser sessions get different IDs, even with the same username. Logging out, clearing the cookie, or letting it expire means the
 next opt-in gets a new ID. An older valid copy of the cookie still carries the
 same ID and cannot extend the absolute lifetime. Tokens without a valid UUIDv7
 `client_id` (including tokens issued by earlier versions) are rejected and

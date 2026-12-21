@@ -14,7 +14,6 @@ The JWT expires at an absolute time: the UUIDv7 `client_id` creation time plus
 Roaming (switching IP address and network, e.g. 5G, WiFi, Ethernet) is supported through the following JWT claims:
 - `roam_ipcurrent`: Internet Protocol (IP) current session address (loaded via `REMOTE_ADDR`)
 - `roam_ipprevious`: Internet Protocol (IP) previous session address
-- `roam_ua_hash`: Browser User Agent SHA256 hash
 - `roam_rtok`: Roaming session refresh token (32 bytes of cryptographically random data encoded as a hex string)
 
 There is no server-side state for roaming, which allows replay attacks. The roaming refresh

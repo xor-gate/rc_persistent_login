@@ -27,7 +27,6 @@ This PHP software provides a secure, simple and database-less "Keep me logged in
 - The persistent login session is secured by:
   - Server-side encryption of the session information, including the IMAP username and password, using a single secret
   - Current and previous IP addresses, used to rotate the roaming refresh token when switching networks (e.g. WiFi → cellular)
-  - The HTTP User-Agent hashed with SHA-256 (also saves a few hundred bytes in the cookie)
 
 ## Installation
 

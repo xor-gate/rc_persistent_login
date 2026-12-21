@@ -204,7 +204,7 @@ class rc_persistent_login extends rcube_plugin
 
 		try {
 			$remembered = $this->session->resume(
-				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
+				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null);
 		}
 		catch (persistent_login_jwt_expired_exception $e) {
 			$this->reject_persistent_cookie(persistent_login_audit_log_event_id::ev_session_expired, $e->username);
@@ -281,7 +281,7 @@ class rc_persistent_login extends rcube_plugin
 
 		try {
 			$remembered = $this->session->resume(
-				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
+				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null);
 		}
 		catch (persistent_login_session_roaming_exception $e) {
 			error_log('rc_persistent_login: remembered login rejected: ' . $e->getMessage());
@@ -464,7 +464,7 @@ class rc_persistent_login extends rcube_plugin
 
 		try {
 			$remembered = $this->session->resume(
-				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
+				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null);
 		}
 		catch (persistent_login_jwt_exception | persistent_login_session_roaming_exception $e) {
 			return null;
@@ -498,7 +498,7 @@ class rc_persistent_login extends rcube_plugin
 
 		try {
 			$remembered = $this->session->resume(
-				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
+				$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null);
 		}
 		catch (persistent_login_jwt_exception | persistent_login_session_roaming_exception $e) {
 			error_log('rc_persistent_login: mailbox audit skipped: ' . $e->getMessage());
@@ -549,7 +549,7 @@ class rc_persistent_login extends rcube_plugin
 		if ($had_cookie && $this->has_audit_destination() && is_string($username) && $username !== '') {
 			try {
 				$remembered = $this->session->resume(
-					$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null);
+					$_COOKIE[$this->cookie_name], $_SERVER['REMOTE_ADDR'] ?? null);
 				if ($remembered['user'] === $username) {
 					$client_id = $remembered['client_id'];
 				}
@@ -670,7 +670,7 @@ class rc_persistent_login extends rcube_plugin
 			// the password is kept in Roundcube's session encryption format.
 			$token = $this->session->issue(
 				$username, $host, $encrypted_password,
-				$_SERVER['REMOTE_ADDR'] ?? null, $_SERVER['HTTP_USER_AGENT'] ?? null, $roaming, $issued_id);
+				$_SERVER['REMOTE_ADDR'] ?? null, $roaming, $issued_id);
 		}
 		catch (persistent_login_jwt_exception | persistent_login_roaming_exception | \Random\RandomException $e) {
 			error_log('unable to create persistent login token: ' . $e->getMessage());

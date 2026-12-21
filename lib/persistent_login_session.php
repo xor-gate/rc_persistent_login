@@ -28,7 +28,7 @@ class persistent_login_session
 	}
 
 	/** @return array{user: string, host: string, encrypted_password: string, issued_at: int, expires: int, roaming: array, rotated: bool, client_id: UUIDv7} */
-	public function resume(string $token, mixed $ip, mixed $user_agent): array
+	public function resume(string $token, mixed $ip): array
 	{
 		$claims = $this->jwt->decode($token);
 		if (!isset($claims['host'], $claims['pwd']) || !is_string($claims['host']) || !is_string($claims['pwd'])) {
@@ -54,7 +54,7 @@ class persistent_login_session
 		}
 
 		try {
-			$roaming = persistent_login_roaming::advance($claims, $ip, $user_agent);
+			$roaming = persistent_login_roaming::advance($claims, $ip);
 		}
 		catch (persistent_login_roaming_exception | \Random\RandomException $e) {
 			throw new persistent_login_session_roaming_exception($claims['sub'], $e);
@@ -87,7 +87,6 @@ class persistent_login_session
 		string $host,
 		string $encrypted_password,
 		mixed $ip,
-		mixed $user_agent,
 		?array $roaming = null,
 		?UUIDv7 $client_id = null
 	): string {
@@ -107,6 +106,6 @@ class persistent_login_session
 			'pwd' => $encrypted_password,
 			'exp' => $expires,
 			'client_id' => $client_id_value,
-		) + ($roaming ?? persistent_login_roaming::initialize($ip, $user_agent)));
+		) + ($roaming ?? persistent_login_roaming::initialize($ip)));
 	}
 }
