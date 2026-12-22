@@ -13,8 +13,9 @@ the password (still additionally encrypted with Roundcube's `des_key`), the
 UUIDv7 `client_id`, the roaming claims (`roam_ipcurrent`, `roam_ipprevious`,
 `roam_rtok`) and the standard `iss`, `aud`, `iat`, `nbf`, `exp`
 and `jti` claims. On the next visit the token is decrypted, validated and used
-to log the user in again. Persistent login requires HTTPS; no database is
-required.
+to log the user in again. Persistent login requires HTTPS. By default no
+database is used; see [Stateless and stateful mode](#stateless-and-stateful-mode)
+for the opt-in replay protection.
 
 ### Session timeout, absolute expiry and token refresh
 
@@ -88,8 +89,104 @@ reverse proxy, configure trusted infrastructure to set `REMOTE_ADDR` to the
 client address if you want roaming to detect client network changes.
 
 The refresh token is part of the encrypted cookie, not a second credential.
-Neither an IP change nor the previous IP proves browser identity. With no server-side state, rotating the cookie does
-not invalidate an older copy that is still valid.
+Neither an IP change nor the previous IP proves browser identity. In stateless
+mode, rotating the cookie does not invalidate an older copy that is still
+valid; stateful mode does.
+
+## Stateless and stateful mode
+
+Stateless mode (the default) keeps everything in the encrypted cookie.
+`plogin_stateful_enable = true` is an opt-in for enhanced security: it
+prevents replay of the refresh token, but the server then stores state about
+each remembered client in Roundcube's database.
+
+| | Stateless (default) | Stateful (`plogin_stateful_enable`) |
+|---|---|---|
+| Database | Not used | Roundcube database, `persistent_login_sessions` table |
+| Refresh-token replay | Possible until `exp` (accepted) | Detected; the client is signed out |
+| Refresh-token rotation | Only on IP change | On every reissue, with a 60 second grace window |
+| Logout / revocation | Cookie cleared in the browser only | Server-side state deleted; "Sign out all devices" (with debug mode) |
+| Browser binding | None | Browser and OS family from the User-Agent, ignoring versions |
+| Idle timeout | No | No (see below) |
+| Server stores | Nothing | See below |
+
+**What the server stores:** the `client_id`, the Roundcube `user_id`, the
+SHA-256 hashes of the current and previous refresh token, the rotation time,
+the browser and OS family (for example `firefox/windows`), and the creation and
+expiry times (Unix seconds).
+
+**What it never stores:** the password, the raw tokens, IP addresses or the
+full User-Agent. The encrypted credentials stay in the cookie, so a database
+leak alone reveals no passwords or usable tokens.
+
+**Operations and privacy:**
+
+- Install the table before enabling: `bin/initdb.sh --dir=plugins/rc_persistent_login/SQL`
+  (runs `SQL/<driver>.initial.sql` for MySQL/MariaDB, PostgreSQL or SQLite).
+- Rows are personal data linked to the user. They are removed on logout,
+  "Sign out all devices", failed IMAP sign-in, replay or browser mismatch,
+  when the Roundcube user is deleted (`ON DELETE CASCADE`), and by expiry
+  cleanup: a new session removes the user's expired rows, and about 1% of new
+  sessions remove all expired rows. Include the table in backup and retention
+  policies.
+- Enabling stateful mode rejects existing persistent cookies (they have no
+  server-side state); users sign in and opt in once more.
+- A database error rejects remembered sign-ins (fail closed) and keeps the
+  cookie for when the database is back; it never falls back to stateless mode.
+- Disabling stateful mode makes the plugin accept stateful cookies statelessly
+  again; existing rows are not removed automatically.
+
+### Refresh-token rotation and reuse detection
+
+Stateful mode follows OAuth 2.0 refresh token rotation with reuse detection
+([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) section 4.14,
+[RFC 6819](https://www.rfc-editor.org/rfc/rfc6819#section-5.2.2.3) section
+5.2.2.3):
+
+- The cookie carries a random refresh token (`st_tok`, 32 bytes); the server
+  stores only its SHA-256 hash.
+- A reissue (remembered sign-in, refresh after `plogin_refresh_time_min`,
+  roaming replacement) rotates it with a compare-and-swap on the stored hash,
+  so two parallel rotations of the same token cannot both succeed. A client is
+  rotated at most once per grace window.
+- Presenting any other refresh token for a known `client_id` is treated as a
+  replay: the client's state is deleted, the cookie is cleared and
+  `ev_session_replay` is recorded. Both the attacker's and the legitimate
+  copy stop working, and the user signs in again.
+
+**Grace window (60 seconds).** Browsers send parallel requests (several tabs,
+keep-alives, retries after a network error) that can all carry the cookie
+that was just rotated. As with the refresh token reuse grace period of
+[Okta](https://developer.okta.com/docs/guides/refresh-tokens/main/) and the
+token lifecycle guidance of [Ory](https://www.ory.com/blog/oauth-token-lifecycle-management),
+the previous refresh token stays valid for 60 seconds after a rotation.
+During that window both the previous and the current token sign the user in,
+but neither is rotated again and no new cookie is written, so every superseded
+token gets its full 60 seconds and the browser keeps the newest cookie. After
+the window the previous token, and any older token at any time, is a replay.
+The window weakens replay detection only during those 60 seconds.
+
+**Browser binding.** The User-Agent is reduced to a browser and OS family
+(for example `chrome/macos`), ignoring version numbers, so browser updates do
+not sign users out. A different family signs the client out. Known false
+positives: an iPad switching "Request Desktop Website" (iOS and macOS) and
+switching between different Chromium-based browsers. The User-Agent is not a
+secret; this only raises the bar for using a copied cookie.
+
+**Idle timeout (not implemented).** An idle timeout would need a database
+write on every request plus its own configuration. Rotation with reuse
+detection already ends a stolen-cookie session at the legitimate browser's
+next use, and `plogin_expire_time_min` caps the rest.
+
+**Sign out all devices.** Only available when both `plogin_stateful_enable`
+and `plogin_debug_enable` are `true`: **Settings → Preferences →
+Persistent Login** then has a **Sign out all devices** button. Otherwise the
+button is not shown and the `plugin.plogin-revoke-all` action is not
+registered. After confirmation
+it deletes all of the user's remembered clients, including this browser's
+cookie, and records `ev_session_revoke_all`. The current Roundcube session
+stays active until normal logout or timeout. The request is a POST with
+Roundcube's request token (CSRF protection).
 
 ## Configuration
 
@@ -104,7 +201,8 @@ the keys in Roundcube's main `config/config.inc.php`.
 | `plogin_cookie_name` | `'plogin'` | | Optional. The plugin always adds the `__Host-` prefix, so the browser cookie is `__Host-<name>` (`__Host-plogin` by default); a configured `__Host-` prefix is stripped first. The name must be nonempty, use only letters, digits, dots, underscores or hyphens and not start with `__`. Invalid names log a warning and fall back to the default. |
 | `plogin_secret` | `''` | | Required secret the token encryption key is derived from; at least 32 bytes. See [Secret](#secret-and-revoke-issued-tokens). |
 | `plogin_audit_log` | `''` | | Optional local JSON Lines file path and/or HTTPS webhook URL (string or list array; HTTP is allowed only in debug mode). See [Audit log](#audit-log). |
-| `plogin_debug_enable` | `false` | | Set to `true` to enable the Persistent Login preferences section, override `plogin_refresh_time_min` to 1 minute (ignoring its configured value; the expire time is unchanged), and include `ev_session_used` and `ev_session_renewed` when an audit destination is configured. |
+| `plogin_stateful_enable` | `false` | | Opt-in replay protection. Stores per-client state in Roundcube's database; see [Stateless and stateful mode](#stateless-and-stateful-mode). Install the table first. Enabling it rejects existing persistent cookies. |
+| `plogin_debug_enable` | `false` | | Set to `true` to enable the Persistent Login preferences section (with the **Sign out all devices** button when `plogin_stateful_enable` is also `true`), override `plogin_refresh_time_min` to 1 minute (ignoring its configured value; the expire time is unchanged), and include `ev_session_used` and `ev_session_renewed` when an audit destination is configured. |
 
 The persistent login cookie is always `Secure` and `HttpOnly`,
 with `Path=/`, no `Domain`, and Roundcube's session `SameSite` policy. This also
@@ -119,7 +217,7 @@ invalid, the plugin disables itself and reports the error to PHP's error log;
 it never falls back to Roundcube's `des_key`. Generate a dedicated random secret:
 
 ```sh
-openssl rand -base64 64
+openssl rand -hex 32
 ```
 
 ```php
@@ -128,7 +226,7 @@ $config['plogin_secret'] = '<output of the command above>';
 
 > [!WARNING]
 > Changing the secret invalidates all
-> persistent login browser cookies. This is the only way to revoke issued tokens because the plugin is server-side stateless (no database session information is stored).
+> persistent login browser cookies. In stateless mode this is the only way to revoke issued tokens, because no session information is stored on the server. Stateful mode also revokes individual clients on logout and, with debug mode, with "Sign out all devices".
 
 Installations previously using the `des_key` fallback must now configure
 `plogin_secret`. A newly generated secret invalidates their existing persistent
@@ -175,9 +273,11 @@ without changing login behavior or blocking other configured destinations.
 | `ev_session_renewed` | With debug enabled, an authenticated keep-alive or refresh successfully reissues the persistent cookie after `plogin_refresh_time_min`; the absolute expiry is unchanged. The `ip_changed` context field indicates whether roaming claims rotated; in that case, `ev_session_created` also records the replacement. |
 | `ev_session_used` | With debug enabled, remembered credentials lead to a successful sign-in, or a full mailbox page load (including a browser reload) validates a persistent token for the signed-in user. |
 | `ev_session_expired` | An authenticated, correctly scoped token fails its expiration check. |
-| `ev_session_rejected` | A remembered token is rejected for sign-in: alongside `ev_session_expired` when expired, with context `imap host not allowed` if its IMAP host does not match configured `imap_host`, or with context `imap credentials rejected` when IMAP authentication fails. |
+| `ev_session_rejected` | A remembered token is rejected for sign-in: alongside `ev_session_expired` when expired, with context `imap host not allowed` if its IMAP host does not match configured `imap_host`, or with context `imap credentials rejected` when IMAP authentication fails. In stateful mode also with context `unknown persistent login` (no server-side state) or `browser mismatch`. |
 | `ev_session_error` | A persistent login operation fails and the username is known. |
-| `ev_session_destroy` | Explicit logout schedules removal of an existing persistent cookie. This does not revoke copies of the token. |
+| `ev_session_destroy` | Explicit logout schedules removal of an existing persistent cookie. In stateless mode this does not revoke copies of the token; stateful mode also deletes the client's server-side state. |
+| `ev_session_replay` | Stateful mode: an already rotated refresh token was presented after the grace window. The client is signed out. |
+| `ev_session_revoke_all` | Stateful and debug mode: the user chose "Sign out all devices". The `revoked` context field gives the number of signed-out clients. |
 
 Events without a trustworthy username are skipped. Each JSON line contains
 `event_id`, `username`, and `timestamp` (integer Unix seconds), plus an
@@ -210,8 +310,10 @@ audit log, and **Client created** shows when it was created (from the UUIDv7
 timestamp, with day and month names in the user's Roundcube language via
 PHP's `intl` extension; English when `intl` is unavailable), even when audit
 logging is off. **Renewed** and **Expires** show the current token's `iat`
-and `exp` in the same localized date and time format. The section is
-unavailable and does not decrypt the cookie when debug mode is off. It requires
+and `exp` in the same localized date and time format. When stateful mode is
+also enabled, the section has the **Sign out all devices** button. Without
+debug mode the section is not shown and the cookie is not decrypted for it.
+The client details require
 a valid, unexpired remembered cookie for the signed-in account and IMAP server.
 If there is no usable ID, the section says it is unavailable. Viewing the
 section does not renew the cookie or write an audit event.

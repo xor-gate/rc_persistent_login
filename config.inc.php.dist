@@ -34,6 +34,21 @@ $config['plogin_refresh_time_min'] = 24 * 60;
 // Not changed by plogin_debug_enable.
 $config['plogin_expire_time_min'] = 30 * 24 * 60;
 
+// Opt-in enhanced security (default: false). Prevents replay of the refresh
+// token, but the server then stores state about each remembered client in
+// Roundcube's database: client ID, Roundcube user ID, SHA-256 hashes of the
+// current and previous refresh token, browser/OS family (e.g. firefox/windows)
+// and timestamps. Passwords, raw tokens, IP addresses and full User-Agents are
+// never stored. Every use rotates the refresh token; reuse of an old token
+// (after a 60 second grace window for parallel requests) signs that client
+// out. Also enables server-side logout and browser binding that survives
+// browser updates. "Sign out all devices" in Settings > Preferences is only
+// available when plogin_debug_enable is also true.
+// Install the table first: bin/initdb.sh --dir=plugins/rc_persistent_login/SQL
+// Enabling it rejects existing persistent cookies; users sign in once more.
+// Database errors reject remembered sign-ins (fail closed).
+$config['plogin_stateful_enable'] = false;
+
 // Optional cookie name (default: "plogin"). The "__Host-" prefix is always
 // added, so the browser cookie is "__Host-<name>". Allowed: letters, digits,
 // ".", "_", "-"; must not start with "__". Invalid values are logged and the
@@ -56,5 +71,6 @@ $config['plogin_audit_log'] = '';
 // configured value; plogin_expire_time_min is still used as configured.
 // Also log successful remembered sign-ins, cookie renewals, and validated
 // mailbox page loads when an audit destination is configured.
-// Enable the read-only Persistent Login preferences section.
+// Enable the Persistent Login preferences section with client details, and,
+// when plogin_stateful_enable is also true, the "Sign out all devices" button.
 $config['plogin_debug_enable'] = false;

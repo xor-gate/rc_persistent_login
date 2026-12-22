@@ -7,6 +7,8 @@ class rcube_plugin
 {
 	public $task;
 	public $hooks = array();
+	public $actions = array();
+	public $scripts = array();
 	public $config_loaded = false;
 	private array $labels = array();
 
@@ -23,6 +25,11 @@ class rcube_plugin
 	public function add_hook($hook, $callback)
 	{
 		$this->hooks[$hook] = $callback;
+	}
+
+	public function register_action($action, $callback)
+	{
+		$this->actions[$action] = $callback;
 	}
 
 	public function add_texts($dir, $add2client = false)
@@ -43,6 +50,7 @@ class rcube_plugin
 
 	public function include_script($fn)
 	{
+		$this->scripts[] = $fn;
 	}
 }
 
@@ -65,6 +73,18 @@ class rcube_user_stub
 class rcube_output_stub
 {
 	public array $redirects = array();
+	public array $messages = array();
+	public int $sent = 0;
+
+	public function show_message(string $message, string $type = 'notice'): void
+	{
+		$this->messages[] = array($message, $type);
+	}
+
+	public function send(): void
+	{
+		++$this->sent;
+	}
 
 	public function redirect(array $params, int $delay, bool $secure): void
 	{
@@ -79,6 +99,7 @@ class rcmail
 	public $config;
 	public $user;
 	public $task = 'mail';
+	public bool $request_valid = true;
 	public rcube_output_stub $output;
 
 	public static function get_instance()
@@ -109,6 +130,11 @@ class rcmail
 			return false;
 		}
 		return base64_decode(substr($cipher, 4), true);
+	}
+
+	public function check_request($mode = rcube_utils::INPUT_POST): bool
+	{
+		return $this->request_valid;
 	}
 
 	public function get_dbh()
@@ -155,6 +181,12 @@ require_once __DIR__ . '/../rc_persistent_login.php';
 class persistent_login_plugin_stub extends rc_persistent_login
 {
 	public static $cookies = array();
+	public static ?persistent_login_memory_store $store = null;
+
+	protected function create_session_store(): persistent_login_session_store
+	{
+		return self::$store ??= new persistent_login_memory_store();
+	}
 
 	protected function send_cookie(string $name, string $value, array $options): bool
 	{

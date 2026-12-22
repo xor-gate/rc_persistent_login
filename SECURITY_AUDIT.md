@@ -28,7 +28,7 @@ JWT.
 | PL-03 | High | Password-equivalent credential stored client-side | Accepted |
 | PL-04 | Medium | IP whitelist bypass via spoofed `X-Forwarded-For` | Fixed (option removed) |
 | PL-05 | Medium | No absolute lifetime: sliding expiry allows indefinite login | Fixed |
-| PL-06 | Medium | No server-side revocation of individual tokens | Accepted |
+| PL-06 | Medium | No server-side revocation of individual tokens | Accepted (stateless) / Fixed (stateful, opt-in) |
 | PL-07 | Medium | Stale cookie is not removed after a failed IMAP login | Fixed |
 | PL-08 | Low | Cookie not bound to host (`__Host-` prefix), cookie tossing / login CSRF | Fixed |
 | PL-09 | Low | IMAP `host` from cookie not checked against configured hosts | Fixed |
@@ -89,7 +89,15 @@ The optional `ifpl_use_auth_tokens` mode had these problems:
 
 **Fix:** all `get_dbh()` paths, the `ifpl_use_auth_tokens`/`db_table_auth_tokens`
 options and the `sql/` scripts were removed. A test stub makes
-`rcmail::get_dbh()` throw, so any reintroduced DB access fails the test suite.
+`rcmail::get_dbh()` throw, so any database access in the default stateless
+mode fails the test suite.
+
+**Note:** database use returned later only as the opt-in stateful mode
+(`plogin_stateful_enable`, see PL-06), without the problems above: tokens come
+from `random_bytes()`, only SHA-256 hashes are stored (never the password or a
+raw token), all queries are prepared statements through `rcube_db`, rotation
+uses a compare-and-swap, and expiry cleanup is limited to the user's rows
+(plus an indexed global cleanup on about 1% of new sessions).
 
 ## PL-03: Password-equivalent credential stored client-side (High, Accepted)
 
@@ -153,9 +161,13 @@ Mitigations: a password change makes the stored password stop working at
 IMAP. Rotating `plogin_secret` revokes all tokens. Both are documented in
 [docs/design-details.md](./docs/design-details.md#secret-and-revoke-issued-tokens).
 
-**Recommendation (optional):** a small deny-list of `jti` values or a per-user
-"tokens valid after" timestamp in Roundcube user preferences (no extra table)
-would allow per-user revocation on logout.
+**Fix (opt-in):** with `plogin_stateful_enable`, each remembered client has
+server-side state in Roundcube's database. Logout deletes it, "Sign out all
+devices" (only with `plogin_debug_enable`) deletes all of the user's clients, and refresh-token rotation with
+reuse detection signs a client out when an already rotated token is replayed
+after a 60 second grace window (`ev_session_replay`). The default stateless
+mode keeps the accepted risk above. Neither mode has an idle timeout; see
+[design details](./docs/design-details.md#stateless-and-stateful-mode).
 
 ## Follow-up audit: Persistent-login roaming
 
@@ -169,7 +181,7 @@ This does not supersede findings outside the roaming flow.
 | Claim validation and cookie lifecycle | JWE integrity and standard claims are checked before using roaming claims. Missing or malformed roaming claims and an invalid request IP reject remembered credentials and request cookie expiry. Merely presenting a cookie cannot trigger renewal. Roundcube's `login_after` hook writes a replacement only after a successful login. |
 | Client address trust | Roaming validates and normalizes both IPv4 and IPv6 and reads only `REMOTE_ADDR`. A proxy must set it using trusted client-address handling. |
 | Token generation and disclosure | Each rotation generates 32 random bytes with PHP's `random_bytes`. Current and previous IPs and the refresh token are stored inside the authenticated encrypted cookie. Roaming rejection logs report only the reason, not those values or the login credentials. |
-| Browser binding and replay (Accepted) | The cookie is not bound to the browser: the User-Agent check was removed because it was not a secret or proof of possession and signed users out after browser updates. The previous IP is informational and does not restrict which new IPs are accepted. The server stores no latest refresh token, so a valid copy can be used from any client after rotation or logout until `exp`; PL-03 and PL-06 still apply. |
+| Browser binding and replay (Accepted in stateless mode; mitigated in stateful mode) | The cookie is not bound to the browser: the User-Agent check was removed because it was not a secret or proof of possession and signed users out after browser updates. The previous IP is informational and does not restrict which new IPs are accepted. The server stores no latest refresh token, so a valid copy can be used from any client after rotation or logout until `exp`; PL-03 and PL-06 still apply. Stateful mode rotates the refresh token on every reissue, detects reuse, revokes on logout and binds the cookie to a version-independent browser and OS family. |
 | Lifetime (Fixed; PL-05) | The UUIDv7 `client_id` timestamp is preserved across remembered sign-ins, refresh and roaming. `exp` is always that timestamp plus `plogin_expire_time_min` and is never extended; missing or invalid UUIDv7 IDs are rejected. |
 | Inactivity timeout (Accepted) | None. An unused or copied cookie stays valid until the absolute expiry; keep `plogin_expire_time_min` short. |
 
@@ -292,4 +304,9 @@ make test
 - cookie issuance, refresh and logout
 - refresh and expiry configuration, including fallbacks and debug mode
 - rejection of legacy, expired, foreign-key and malformed cookies
-- startup redirect behavior, with no database access
+- startup redirect behavior, with no database access in stateless mode
+
+`tests/PersistentLoginStatefulSessionTest.php`, `tests/PersistentLoginDbStoreTest.php`
+and `tests/PersistentLoginPluginStatefulTest.php` cover stateful mode: rotation,
+the grace window, replay detection, browser family binding, fail-closed store
+errors, logout and "Sign out all devices" revocation, and the SQLite schema.
