@@ -2,7 +2,6 @@
 	"name": "xor-gate/rc_persistent_login",
 	"type": "roundcube-plugin",
 	"license": "GPL-3.0-or-later",
-	"version": "v6.0.0-rc.1",
 	"require": {
 		"php": ">=8.4",
 		"roundcube/plugin-installer": ">=0.3.12"
