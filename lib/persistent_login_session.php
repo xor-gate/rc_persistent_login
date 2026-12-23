@@ -1,8 +1,13 @@
 <?php
+/**
+ * Stateless persistent login session: all state lives in the encrypted token.
+ */
 
 require_once __DIR__ . '/persistent_login_jwt.php';
 require_once __DIR__ . '/persistent_login_roaming.php';
 require_once __DIR__ . '/persistent_login_uuid_v7.php';
+require_once __DIR__ . '/persistent_login_remembered.php';
+require_once __DIR__ . '/persistent_login_session_interface.php';
 
 class persistent_login_session_roaming_exception extends persistent_login_roaming_exception
 {
@@ -12,10 +17,10 @@ class persistent_login_session_roaming_exception extends persistent_login_roamin
 	}
 }
 
-class persistent_login_session
+class persistent_login_session implements persistent_login_session_interface
 {
-	public const DEFAULT_EXPIRE_TIME_MIN = 30 * 24 * 60; // 30 days in minutes
-	public const MAX_EXPIRE_TIME_MIN = 365 * 24 * 60; // One year in minutes
+	public const DEFAULT_EXPIRE_TIME_MIN = 30 * 24 * 60;
+	public const MAX_EXPIRE_TIME_MIN = 36500 * 24 * 60;
 
 	public function __construct(
 		private persistent_login_jwt $jwt,
@@ -27,8 +32,7 @@ class persistent_login_session
 		}
 	}
 
-	/** @return array{user: string, host: string, encrypted_password: string, issued_at: int, expires: int, roaming: array, rotated: bool, client_id: UUIDv7} */
-	public function resume(string $token, mixed $ip, mixed $user_agent): array
+	public function resume(string $token, mixed $ip, mixed $user_agent = null): persistent_login_remembered
 	{
 		$claims = $this->jwt->decode($token);
 		if (!isset($claims['host'], $claims['pwd']) || !is_string($claims['host']) || !is_string($claims['pwd'])) {
@@ -54,21 +58,22 @@ class persistent_login_session
 		}
 
 		try {
-			$roaming = persistent_login_roaming::advance($claims, $ip, $user_agent);
+			$roaming = persistent_login_roaming::advance($claims, $ip);
 		}
 		catch (persistent_login_roaming_exception | \Random\RandomException $e) {
 			throw new persistent_login_session_roaming_exception($claims['sub'], $e);
 		}
 
-		return array(
-			'user' => $claims['sub'],
-			'host' => $claims['host'],
-			'encrypted_password' => $claims['pwd'],
-			'issued_at' => $claims['iat'],
-			'expires' => $claims['exp'],
-			'roaming' => $roaming,
-			'rotated' => $roaming['roam_rtok'] !== $claims['roam_rtok'],
-			'client_id' => $client_id,
+		return new persistent_login_remembered(
+			$claims['sub'],
+			$claims['host'],
+			$claims['pwd'],
+			$claims['iat'],
+			$claims['exp'],
+			$roaming,
+			$roaming['roam_rtok'] !== $claims['roam_rtok'],
+			$client_id,
+			is_string($claims['st_tok'] ?? null) ? $claims['st_tok'] : null
 		);
 	}
 
@@ -81,17 +86,22 @@ class persistent_login_session
 		return $created_at->modify('+' . $this->expire_time_min . ' minutes');
 	}
 
-	/** The "exp" claim is always the absolute expiration of the client ID; reissuing never extends it. */
+	/**
+	 * The "exp" claim is always the absolute expiration of the client ID; reissuing never extends it.
+	 *
+	 * @param array $extra_claims additional claims, used by the stateful session
+	 */
 	public function issue(
 		string $user,
 		string $host,
 		string $encrypted_password,
 		mixed $ip,
-		mixed $user_agent,
-		?array $roaming = null,
-		?UUIDv7 $client_id = null
-	): string {
-		$client_id ??= (new UUIDv7())->create();
+		mixed $user_agent = null,
+		?int $user_id = null,
+		?persistent_login_remembered $previous = null,
+		array $extra_claims = array()
+	): persistent_login_issued {
+		$client_id = $previous?->client_id ?? (new UUIDv7())->create();
 		$client_id_value = $client_id->toString();
 		if ($client_id_value === null) {
 			throw new InvalidArgumentException('client ID must be a valid UUIDv7');
@@ -101,12 +111,27 @@ class persistent_login_session
 			throw new persistent_login_jwt_exception('absolute token lifetime exceeded');
 		}
 
-		return $this->jwt->encode(array(
+		$token = $this->jwt->encode(array(
 			'sub' => $user,
 			'host' => $host,
 			'pwd' => $encrypted_password,
 			'exp' => $expires,
 			'client_id' => $client_id_value,
-		) + ($roaming ?? persistent_login_roaming::initialize($ip, $user_agent)));
+		) + $extra_claims + ($previous?->roaming ?? persistent_login_roaming::initialize($ip)));
+		return new persistent_login_issued($token, $client_id, $expires);
+	}
+
+	public function revoke(UUIDv7 $client_id): void
+	{
+	}
+
+	public function revoke_user(int $user_id): int
+	{
+		return 0;
+	}
+
+	public function is_stateful(): bool
+	{
+		return false;
 	}
 }

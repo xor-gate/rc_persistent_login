@@ -109,4 +109,39 @@ class PersistentLoginAuditTest extends TestCase
 			ini_set('error_log', $previous);
 		}
 	}
+
+	public function testRecordSkipsDisabledAuditAndEmptyUsernames(): void
+	{
+		$received = array();
+		$recording = new class($received) implements persistent_login_audit_destination {
+			public function __construct(private array &$received)
+			{
+			}
+
+			public function destination_type(): string
+			{
+				return 'memory';
+			}
+
+			public function log(persistent_login_audit_log_entry $entry): void
+			{
+				$this->received[] = $entry;
+			}
+		};
+		(new persistent_login_audit())->record(persistent_login_audit_log_event_id::ev_session_used, 'alice');
+
+		$audit = new persistent_login_audit($recording);
+		$audit->record(persistent_login_audit_log_event_id::ev_session_used, '');
+		$audit->record(persistent_login_audit_log_event_id::ev_session_used, null);
+		$client_id = (new UUIDv7())->create();
+		$audit->record(persistent_login_audit_log_event_id::ev_session_revoke_all, 'alice', array('revoked' => 2),
+			$client_id, 1234);
+
+		$this->assertCount(1, $received);
+		$this->assertSame(persistent_login_audit_log_event_id::ev_session_revoke_all, $received[0]->event_id);
+		$this->assertSame(array('revoked' => 2), $received[0]->context);
+		$this->assertSame($client_id->toString(), $received[0]->client_id);
+		$this->assertSame(1234, $received[0]->expires_at);
+		$this->assertEqualsWithDelta(time(), $received[0]->timestamp, 5);
+	}
 }

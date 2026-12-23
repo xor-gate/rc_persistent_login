@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/persistent_login_audit_logger.php';
 require_once __DIR__ . '/persistent_login_audit_webhook.php';
+require_once __DIR__ . '/persistent_login_uuid_v7.php';
 
 /**
  * Dispatches persistent login audit events to configured local files and webhooks.
@@ -84,6 +85,24 @@ final class persistent_login_audit implements persistent_login_audit_destination
 					. $entry->event_id->value . ') to ' . $destination->destination_type() . ': ' . $e->getMessage());
 			}
 		}
+	}
+
+	/**
+	 * Records an event when auditing is enabled; events without a username are skipped.
+	 */
+	public function record(
+		persistent_login_audit_log_event_id $event,
+		mixed $username,
+		array|string $context = array(),
+		?UUIDv7 $client_id = null,
+		?int $expires_at = null
+	): void {
+		if (!$this->is_enabled() || !is_string($username) || $username === '') {
+			return;
+		}
+		$this->log(new persistent_login_audit_log_entry(
+			$event, $username, time(), $context, $client_id?->toString(), $expires_at
+		));
 	}
 
 	private static function create_destination(string $target, bool $debug_enabled): persistent_login_audit_destination

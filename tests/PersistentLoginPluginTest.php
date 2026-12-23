@@ -29,7 +29,6 @@ class PersistentLoginPluginTest extends TestCase
 		$_SERVER['HTTPS'] = 'on';
 		unset($_SERVER['HTTP_X_FORWARDED_FOR']);
 		$_SERVER['REMOTE_ADDR'] = '192.0.2.10';
-		$_SERVER['HTTP_USER_AGENT'] = 'Browser/1';
 		$_SESSION = array(
 			'password' => rcmail::get_instance()->encrypt('p@ss|word'),
 			'storage_host' => 'imap.example.org',
@@ -129,7 +128,7 @@ class PersistentLoginPluginTest extends TestCase
 
 	private function roamingClaims()
 	{
-		return persistent_login_roaming::initialize('192.0.2.10', 'Browser/1');
+		return persistent_login_roaming::initialize('192.0.2.10');
 	}
 
 	private function lastCookie()
@@ -557,14 +556,14 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 	}
 
-	public function testMissingUserAgentPreventsCookieIssuance()
+	public function testMissingUserAgentStillIssuesCookie()
 	{
 		unset($_SERVER['HTTP_USER_AGENT']);
 		$plugin = $this->plugin();
 		$plugin->authenticate($this->loginArgs());
 		$_POST['_plogin'] = '1';
 		$plugin->login_after(array());
-		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
+		$this->assertArrayNotHasKey('roam_ua_hash', $this->jwt()->decode($this->lastCookie()['value']));
 	}
 
 	public function testAuthenticateWithValidCookieLogsIn()
@@ -635,13 +634,12 @@ class PersistentLoginPluginTest extends TestCase
 		$rotated = $this->jwt()->decode($_COOKIE['__Host-plogin']);
 		$this->assertSame('2001:db8::10', $rotated['roam_ipcurrent']);
 		$this->assertSame($initial['roam_ipcurrent'], $rotated['roam_ipprevious']);
-		$this->assertSame($initial['roam_ua_hash'], $rotated['roam_ua_hash']);
 		$this->assertNotSame($initial['roam_rtok'], $rotated['roam_rtok']);
 		$this->assertTrue($this->plugin()->authenticate($this->loginArgs())['valid']);
 	}
 
-	#[DataProvider('userAgentMismatchNetworks')]
-	public function testUserAgentChangeRejectsAndExpiresCookie(string $ip): void
+	#[DataProvider('userAgentChangeNetworks')]
+	public function testUserAgentChangeKeepsRememberedLogin(string $ip): void
 	{
 		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array(
 			'sub' => 'alice@example.org',
@@ -654,13 +652,11 @@ class PersistentLoginPluginTest extends TestCase
 		$_SERVER['HTTP_USER_AGENT'] = 'Browser/2';
 		$plugin = $this->plugin();
 
-		$this->assertSame($this->loginArgs(), $plugin->authenticate($this->loginArgs()));
-		$this->assertCookieRemoved();
-		$plugin->login_after(array());
-		$this->assertCount(1, persistent_login_plugin_stub::$cookies);
+		$this->assertTrue($plugin->authenticate($this->loginArgs())['valid']);
+		$this->assertSame(array(), persistent_login_plugin_stub::$cookies);
 	}
 
-	public static function userAgentMismatchNetworks(): array
+	public static function userAgentChangeNetworks(): array
 	{
 		return array(
 			'same IP' => array('192.0.2.10'),
@@ -1222,7 +1218,7 @@ class PersistentLoginPluginTest extends TestCase
 		$this->assertSame($old['exp'], $entries[0]->expires_at);
 		$this->assertNull($entries[1]->expires_at);
 		$renewed = $this->jwt()->decode($cookie['value']);
-		foreach (array('sub', 'host', 'pwd', 'exp', 'roam_ua_hash', 'client_id') as $claim) {
+		foreach (array('sub', 'host', 'pwd', 'exp', 'client_id') as $claim) {
 			$this->assertSame($old[$claim], $renewed[$claim], $claim);
 		}
 		$this->assertMatchesRegularExpression(self::UUID_V7_PATTERN, $entries[0]->client_id);
@@ -1392,10 +1388,10 @@ class PersistentLoginPluginTest extends TestCase
 			$this->assertCookieRemoved();
 		}
 		$_COOKIE['__Host-plogin'] = $this->jwt()->encode(array('exp' => time() + 3600) + $claims);
-		$_SERVER['HTTP_USER_AGENT'] = 'Browser/2';
+		$_SERVER['REMOTE_ADDR'] = 'not-an-ip';
 		$this->assertSame($submitted, $this->plugin()->authenticate($submitted));
 		$this->assertCookieRemoved();
-		$_SERVER['HTTP_USER_AGENT'] = 'Browser/1';
+		$_SERVER['REMOTE_ADDR'] = '192.0.2.10';
 		$plugin = $this->plugin();
 		$this->assertTrue($plugin->authenticate($submitted)['valid']);
 		$plugin->login_failed($submitted);
@@ -1646,7 +1642,7 @@ class PersistentLoginPluginTest extends TestCase
 	public function testRenewalClearsCookieRejectedByRoamingValidation(): void
 	{
 		[$renew] = $this->seedRenewal(5, 305, 'keep_alive', 10);
-		$_SERVER['HTTP_USER_AGENT'] = 'OtherBrowser/1';
+		$_SERVER['REMOTE_ADDR'] = 'not-an-ip';
 		$renew(array());
 		$this->assertCookieRemoved();
 	}

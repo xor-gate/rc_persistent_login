@@ -9,6 +9,8 @@ enum persistent_login_audit_log_event_id: string
 	case ev_session_error = 'ev_session_error';
 	case ev_session_used = 'ev_session_used';
 	case ev_session_destroy = 'ev_session_destroy';
+	case ev_session_replay = 'ev_session_replay';
+	case ev_session_revoke_all = 'ev_session_revoke_all';
 }
 
 final readonly class persistent_login_audit_log_entry implements JsonSerializable

@@ -18,7 +18,8 @@ This PHP software provides a secure, simple and database-less "Keep me logged in
 
 ## Features
 
-- Database-less: all state is stored in an encrypted browser cookie
+- Database-less by default: all state is stored in an encrypted browser cookie
+- Optional stateful mode (`plogin_stateful_enable`) for refresh-token replay protection, server-side logout and "Sign out all devices" (the button requires debug mode too)
 - Absolute expiry (default 30 days) that refreshes and roaming never extend
 - Secure client IP-based roaming support (previous and current IP are remembered)
 - Pseudonymous client ID using UUIDv7
@@ -27,7 +28,7 @@ This PHP software provides a secure, simple and database-less "Keep me logged in
 - The persistent login session is secured by:
   - Server-side encryption of the session information, including the IMAP username and password, using a single secret
   - Current and previous IP addresses, used to rotate the roaming refresh token when switching networks (e.g. WiFi → cellular)
-  - The HTTP User-Agent hashed with SHA-256 (also saves a few hundred bytes in the cookie)
+  - In optional stateful mode, refresh-token replay protection and user-agent pinning with support for web-browser version updates
 
 ## Installation
 
@@ -72,12 +73,11 @@ any required network access restrictions in trusted infrastructure.
 | `plogin_expire_time_min`   | `43200` (30d) | Absolute lifetime in minutes from UUIDv7 client ID creation (JWT `exp` and cookie expiry); no sliding expiry and no idle timeout |
 | `plogin_cookie_name`       | `'plogin'`    | Cookie name; the `__Host-` prefix is always added |
 | `plogin_audit_log`         | `''`          | Optional local JSON Lines path and/or HTTPS webhook URL (HTTP allowed only in debug) |
+| `plogin_stateful_enable`   | `false`       | Opt-in replay protection; stores per-client state in Roundcube's database (see [stateless and stateful mode](./docs/design-details.md#stateless-and-stateful-mode)) |
 | `plogin_debug_enable`      | `false`       | Enable debug preferences and audit events; overrides refresh to 1 minute (expire time is unchanged) |
 
 `plogin_secret` must be configured: otherwise the plugin is disabled and an
 error is written to PHP's error log. See [Secret and revoke issued tokens](./docs/design-details.md#secret-and-revoke-issued-tokens)
-for setup and migration from the former `des_key` fallback, and the
-[configuration reference](./docs/design-details.md#configuration) for details.
 
 ## Upgrading from `github.com/mfreiholz/persistent_login`
 
