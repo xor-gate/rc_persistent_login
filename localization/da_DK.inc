@@ -1,3 +1,3 @@
 <?php
-$labels['ifpl_rememberme'] = 'Husk mig';
+$labels['plogin_rememberme'] = 'Husk mig';
 ?>

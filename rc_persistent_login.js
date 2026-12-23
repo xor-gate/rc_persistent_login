@@ -3,7 +3,7 @@
  * Also known as "remembery me" or "stay logged in" function.
  * 
  * The rendererd form needs to provide at least:
- * - <input type="checkbox" name="_ifpl" id="_ifpl" value="1">
+ * - <input type="checkbox" name="_plogin" id="_plogin" value="1">
  *
  * @version @package_version@
  * @author insaneFactory, Manuel Freiholz
@@ -24,12 +24,12 @@ $(document).ready(function () {
 				parentElementSelector = '#login-form form table tbody';
 				html = `
 					<tr>
-						<td class="title">` + rcmail.gettext('ifpl_rememberme', 'persistent_login') + `</td>
-						<td><input type="checkbox" id="_ifpl" name="_ifpl" value="1"></td>
+						<td class="title">` + rcmail.gettext('plogin_rememberme', 'rc_persistent_login') + `</td>
+						<td><input type="checkbox" id="_plogin" name="_plogin" value="1"></td>
 					</tr>
-					<tr id="ifpl-hint" style="display: none;">
+					<tr id="plogin-hint" style="display: none;">
 						<td></td>
-						<td class="ifpl-hint" style="padding: 5px;">` + rcmail.gettext('ifpl_rememberme_hint', 'persistent_login') + `</td>
+						<td class="plogin-hint" style="padding: 5px;">` + rcmail.gettext('plogin_rememberme_hint', 'rc_persistent_login') + `</td>
 					</tr>
 				`;
 			}
@@ -42,23 +42,23 @@ $(document).ready(function () {
 						</td>
 						<td class="input input-group input-group-lg">
 							<div class="custom-control custom-switch">
-								<input type="checkbox" class="custom-control-input" id="_ifpl" name="_ifpl" value="1">
-								<label class="custom-control-label" for="_ifpl">` + rcmail.gettext('ifpl_rememberme', 'persistent_login') + `</label>
+								<input type="checkbox" class="custom-control-input" id="_plogin" name="_plogin" value="1">
+								<label class="custom-control-label" for="_plogin">` + rcmail.gettext('plogin_rememberme', 'rc_persistent_login') + `</label>
 							</div>
 						</td>
 					</tr>
-					<tr id="ifpl-hint" class="form-group row" style="display: none;">
-						<td class="ifpl-hint" colspan="2">` + rcmail.gettext('ifpl_rememberme_hint', 'persistent_login') + `</td>
+					<tr id="plogin-hint" class="form-group row" style="display: none;">
+						<td class="plogin-hint" colspan="2">` + rcmail.gettext('plogin_rememberme_hint', 'rc_persistent_login') + `</td>
 					</tr>
 				`;
 			}
 			// The default HTML content, for all unknown skins.
 			else {
 				html = `
-					<div id="ifplcontainer">
-						<input id="_ifpl" name="_ifpl" type="checkbox"  value="1">
-						<label for="_ifpl" style="display: inline-block;">` + rcmail.gettext('ifpl_rememberme', 'persistent_login') + `</label>
-						<p id="ifpl-hint" class="ifpl-hint" style="display: none;">` + rcmail.gettext('ifpl_rememberme_hint', 'persistent_login') + `</p>
+					<div id="plogin-container">
+						<input id="_plogin" name="_plogin" type="checkbox"  value="1">
+						<label for="_plogin" style="display: inline-block;">` + rcmail.gettext('plogin_rememberme', 'rc_persistent_login') + `</label>
+						<p id="plogin-hint" class="plogin-hint" style="display: none;">` + rcmail.gettext('plogin_rememberme_hint', 'rc_persistent_login') + `</p>
 					</div>
 				`;
 			}
@@ -73,13 +73,13 @@ $(document).ready(function () {
 			}
 
 			// show hint.
-			$('#_ifpl').click(function () {
+			$('#_plogin').click(function () {
 				var t = $(this);
 				if (t.is(':checked')) {
-					$('#ifpl-hint').show();
+					$('#plogin-hint').show();
 				}
 				else {
-					$('#ifpl-hint').hide();
+					$('#plogin-hint').hide();
 				}
 			});
 
